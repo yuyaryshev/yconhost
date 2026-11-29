@@ -5,8 +5,10 @@ import { WebSocketServer } from "ws";
 import type { ConsoleManager } from "./consoleManager.js";
 import { FolderService } from "./folderService.js";
 import { saveSettings } from "./settings.js";
+import { pinnedActions, pinnedActionRevision } from "../shared/pinnedActions.js";
+import { launchPinnedAction } from "./pinnedActions.js";
 
-export function createApp(manager: ConsoleManager, options: { folders?: FolderService } = {}): express.Express {
+export function createApp(manager: ConsoleManager, options: { folders?: FolderService; launchPinnedAction?: typeof launchPinnedAction } = {}): express.Express {
   const app = express();
   const folders = options.folders ?? new FolderService(manager);
   app.locals.folders = folders;
@@ -53,6 +55,19 @@ export function createApp(manager: ConsoleManager, options: { folders?: FolderSe
   app.get("/api/consoles/:id", route(respond((req) => folders.snapshot(param(req, "id")))));
   app.get("/api/consoles/:id/output", route(respond(async (req) => ({ output: await folders.readOutput(param(req, "id"), req.query.tailLines ? Number(req.query.tailLines) : undefined) }))));
   app.get("/api/consoles/:id/state", route(respond((req) => folders.sessionState(param(req, "id"), req.query.tailLines ? Number(req.query.tailLines) : undefined))));
+  app.post("/api/consoles/:id/pinned-actions", route(respond(async (req) => {
+    if (req.get("origin") && req.get("origin") !== `${req.protocol}://${req.get("host")}`) throw new Error("Cross-origin launches are not allowed");
+    if (!req.is("application/json")) throw new Error("application/json is required");
+    const body = req.body;
+    if (!body || Object.keys(body).some((key) => key !== "index" && key !== "revision") || !Number.isInteger(body.index) || body.index < 0 || typeof body.revision !== "string") throw new Error("Expected only action index and revision, not a command");
+    const record = manager.get(param(req, "id"));
+    const text = record.pinned_text ?? "";
+    const variables = record.pinnedVariables ?? {};
+    if (body.revision !== await pinnedActionRevision(text, variables, record.cwd)) throw new Error("Pinned text changed; reopen the console before launching");
+    const action = pinnedActions(text)[body.index];
+    if (!action) throw new Error("Pinned action not found");
+    return { ok: true, ...await (options.launchPinnedAction ?? launchPinnedAction)({ command: action.command, variables, cwd: record.cwd }) };
+  })));
   app.post("/api/consoles/:id/input", route(respond(async (req) => { await manager.write(param(req, "id"), String(req.body.data ?? "")); return { ok: true }; })));
   app.post("/api/consoles/:id/signal", route(respond(async (req) => { await manager.signal(param(req, "id"), String(req.body.signal ?? "ctrl+c").toLowerCase()); return { ok: true }; })));
   app.post("/api/consoles/:id/restart", route(respond((req) => manager.restart(param(req, "id")))));

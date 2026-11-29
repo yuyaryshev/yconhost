@@ -11,6 +11,7 @@ import { ProjectStore } from "../src/server/projectStore.js";
 import { buildTerminalEnv, mergeWindowsEnvironment, FakeTerminalFactory } from "../src/server/terminal.js";
 import type { AppSettings } from "../src/server/types.js";
 import { configureCodexFixture } from "./folderFixtures.js";
+import { pinnedActionRevision } from "../src/shared/pinnedActions.js";
 
 function testSettings(dataDir: string): AppSettings {
   return {
@@ -70,6 +71,30 @@ describe("HTTP API", () => {
   it("reports health", async () => {
     const response = await request(app).get("/api/health").expect(200);
     expect(response.body.ok).toBe(true);
+  });
+
+  it("launches only saved pinned actions, detects stale data and never writes into the console", async () => {
+    const launch = vi.fn().mockResolvedValue({ pid: 123 });
+    app = createApp(manager, { folders: app.locals.folders, launchPinnedAction: launch });
+    const record = manager.registerConsole({ project: "Default", name: "Meld", cwd: dir, pinned_text: '[meld](exec: meld "{{work_dir}}\\a" "{{work_dir}}\\b")' });
+    const current = manager.get(record.id);
+    const revision = await pinnedActionRevision(current.pinned_text!, current.pinnedVariables, current.cwd);
+    const url = `/api/consoles/${record.id}/pinned-actions`;
+    await request(app).post(url).send({ index: 0, revision }).expect(200, { ok: true, pid: 123 });
+    expect(launch).toHaveBeenCalledWith({ command: 'meld "{{work_dir}}\\a" "{{work_dir}}\\b"', variables: current.pinnedVariables, cwd: dir });
+    expect(factory.sessions).toHaveLength(0);
+    expect(manager.get(record.id).status).toBe("idle");
+    await request(app).post(url).send({ index: 0, revision: "stale" }).expect(400);
+    await request(app).post(url).send({ index: 10, revision }).expect(400);
+    await request(app).post(url).send({ index: -1, revision }).expect(400);
+    await request(app).post(url).send({ index: 0, revision, command: "injected" }).expect(400);
+    await request(app).post(url).set("Origin", "https://foreign.example").send({ index: 0, revision }).expect(400);
+    expect(launch).toHaveBeenCalledTimes(1);
+    manager.start(record.id);
+    launch.mockRejectedValueOnce(new Error("Meld is missing"));
+    const failure = await request(app).post(url).send({ index: 0, revision }).expect(400);
+    expect(failure.body.error).toBe("Meld is missing");
+    expect(factory.sessions[0].writes).toEqual([]);
   });
 
   it("builds a color-capable terminal environment", () => {

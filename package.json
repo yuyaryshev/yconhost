@@ -35,6 +35,7 @@
     "react": "^19.1.1",
     "react-colorful": "5.8.1",
     "react-dom": "^19.1.1",
+    "string-argv": "0.3.2",
     "tree-kill": "^1.2.2",
     "vite": "^7.1.5",
     "ws": "^8.18.3"

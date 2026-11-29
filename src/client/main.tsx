@@ -1356,7 +1356,7 @@ function TerminalPane({
         {gatherError ? <div role="alert">{gatherError}</div> : null}
       </div>, toolbarHost) : null}
       {nativeError ? <div role="alert">{nativeError}</div> : null}
-      <PinnedText key={consoleRecord.id} text={consoleRecord.pinned_text} variables={consoleRecord.pinnedVariables} />
+      <PinnedText key={consoleRecord.id} consoleId={consoleRecord.id} cwd={consoleRecord.cwd} text={consoleRecord.pinned_text} variables={consoleRecord.pinnedVariables} />
       {!cardsCollapsed ? <CardsPanel cards={filteredCards} /> : null}
       <div className="terminal-stage" ref={stageRef}>
         <div ref={hostRef} className="terminal-host" hidden={!isReadonly && !canRestart} inert={Boolean(screenSelection)} />

@@ -424,7 +424,14 @@ h2 {
   font-size: 12px;
 }
 
-.pinned-text-status.failed {
+.pinned-action-status {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.pinned-text-status.failed,
+.pinned-action-status.failed {
   color: var(--danger);
 }
 

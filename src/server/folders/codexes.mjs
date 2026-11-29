@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { createCodexSession } from "./codexSession.mjs";
+import stringArgv from "string-argv";
 
 export const defaultPinnedText = 'Work dir: "{{work_dir}}"\nProject dir: "{{project_dir}}"\nSession ID: {{session_id}}';
 const newCodexFlags = "--dangerously-bypass-approvals-and-sandbox --bypass-safety-y";
@@ -273,6 +274,31 @@ export function addDefaultPinnedTextBlocks(text, defaultCwd) {
   for (const item of parseSections(text, defaultCwd).reverse()) {
     if (!item.command || item.deleted || item.hasPinnedText) continue;
     next = next.slice(0, item.start) + setPinnedText(item.raw, defaultPinnedText) + next.slice(item.end);
+  }
+  return next;
+}
+
+export function migrateMeldActions(text) {
+  let next = text;
+  const link = (line) => {
+    const args = stringArgv(line.trim());
+    if (args.some((arg) => /["\r\n]|^[&|<>]$/.test(arg))) throw new Error(`Unsupported Meld command: ${line}`);
+    return `[meld](exec: ${args[0]} ${args.slice(1).map((arg) => `"${arg}"`).join(" ")})`;
+  };
+  const standaloneMeld = /^[ \t]*(?:meld|meld\.exe)[ \t]+[^\r\n]+(?:\r?\n|$)/gmi;
+  for (const item of parseSections(text).reverse()) {
+    const moved = [];
+    let raw = item.raw;
+    for (const block of fencedBlocks(raw).filter((block) => block.tag !== "pinned_text").reverse()) {
+      const body = raw.slice(block.bodyStart, block.bodyEnd).replace(standaloneMeld, (line) => { moved.unshift(link(line)); return ""; });
+      raw = raw.slice(0, block.bodyStart) + body + raw.slice(block.bodyEnd);
+    }
+    let pinned = item.pinned_text.replace(standaloneMeld, (line) => link(line) + (line.endsWith("\n") ? "\n" : ""));
+    for (const action of moved) if (!pinned.includes(action)) pinned += `${pinned.endsWith("\n") ? "" : "\n"}${action}`;
+    if (pinned !== item.pinned_text || raw !== item.raw) {
+      raw = setPinnedText(raw, pinned);
+      next = next.slice(0, item.start) + raw + next.slice(item.end);
+    }
   }
   return next;
 }

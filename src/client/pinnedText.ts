@@ -1,6 +1,5 @@
-export function expandPinnedText(text: string, variables: Record<string, string> = {}): string {
-  return text.replace(/\{\{\s*([a-zA-Z_][\w]*)\s*\}\}/g, (token, name: string) => Object.hasOwn(variables, name) && typeof variables[name] === "string" ? variables[name] : token);
-}
+import { expandPinnedText, pinnedActions, type PinnedAction } from "../shared/pinnedActions.js";
+export { expandPinnedText } from "../shared/pinnedActions.js";
 
 export interface PinnedTextPart {
   kind: "text" | "path" | "url";
@@ -20,5 +19,17 @@ export function pinnedTextParts(text: string): PinnedTextPart[] {
     offset = start + value.length;
   }
   if (offset < text.length) result.push({ kind: "text", text: text.slice(offset) });
+  return result;
+}
+
+export function pinnedDisplayParts(text: string, variables: Record<string, string> = {}): Array<PinnedTextPart | { kind: "exec"; text: string; action: PinnedAction }> {
+  const result: Array<PinnedTextPart | { kind: "exec"; text: string; action: PinnedAction }> = [];
+  let offset = 0;
+  for (const action of pinnedActions(text)) {
+    result.push(...pinnedTextParts(expandPinnedText(text.slice(offset, action.start), variables)));
+    result.push({ kind: "exec", text: expandPinnedText(action.label, variables), action });
+    offset = action.end;
+  }
+  result.push(...pinnedTextParts(expandPinnedText(text.slice(offset), variables)));
   return result;
 }
