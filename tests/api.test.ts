@@ -85,7 +85,7 @@ describe("HTTP API", () => {
     expect(factory.sessions).toHaveLength(0);
     expect(manager.get(record.id).status).toBe("idle");
     await request(app).post(url).send({ index: 0, revision: "stale" }).expect(400);
-    await request(app).post(url).send({ index: 10, revision }).expect(400);
+    await request(app).post(url).send({ index: 10, revision }).expect(404);
     await request(app).post(url).send({ index: -1, revision }).expect(400);
     await request(app).post(url).send({ index: 0, revision, command: "injected" }).expect(400);
     await request(app).post(url).set("Origin", "https://foreign.example").send({ index: 0, revision }).expect(400);

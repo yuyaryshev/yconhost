@@ -44,3 +44,28 @@ node scripts/migrate-meld-actions.mjs "D:\b\InfoVault\Codex contexts.md" --write
 отдельные строки Meld из других code blocks переносятся в pinned-блок.
 Команды запуска, session ID, cwd, имена, цвета и описания проверяются на
 неизменность. Повторная миграция ничего не меняет.
+
+## Проверка И Развёртывание 29.11.2026
+
+- `pnpm typecheck`, `pnpm build`: успешно. Полный прогон Vitest: 167 тестов,
+  25 файлов, включая реальные Windows-консоли. Новый API-тест проверяет
+  отказ для подмены команды, чужого Origin, неверного индекса и устаревшего
+  revision; запуск не пишет в stdin и не запускает остановленный слот.
+- На отдельном PM2-экземпляре `4029` проверены ошибка отсутствующего exe,
+  её видимость рядом со ссылкой, tooltip, сохранность HTTP/path-ссылок и
+  запуск отдельного процесса с аргументом `argument & (spaces)` без shell.
+  Снимки: `output/playwright/pinned-action-{failure,success}.png`.
+  Временный PM2-экземпляр удалён; список автозапуска не менялся.
+- В реальном Markdown преобразованы 10 разделов, включая `ystorage` и
+  `ystorage2`. Резервная копия:
+  `data/source-backups/meld-actions-1795936414272/Codex contexts.md`.
+  Команды запуска, session ID, cwd, имена, цвета и описания не изменены;
+  повторный dry run показывает пустой список изменений.
+- Перезапущен только PM2 `yconhost`: HTTP PID `17796` → `54364`, порт `4011`.
+  Terminal host остался PID `23036`; все 21 работавшая консоль сохранили PID.
+  Снимки состояния: `data/verification/meld-actions/{before,after}.json`.
+- Через UI рабочего `ystorage` выполнен настоящий клик по `meld`.
+  Создан PID `8552`, родитель HTTP `54364`, executable
+  `D:\ProgsReady\Meld\meld.exe`, оба каталога `cl-ystorage` переданы правильно.
+  Скриншот: `output/playwright/meld-ystorage-live.png`. Существующие окна
+  Meld не закрывались; никакой другой Meld не устанавливался.
