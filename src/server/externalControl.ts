@@ -13,11 +13,12 @@ export class ExternalControl {
   private readonly file: string;
   readonly startedAt = new Date().toISOString();
 
-  constructor(private readonly manager: ConsoleManager, private readonly now = Date.now) {
+  constructor(private readonly manager: ConsoleManager, private readonly now = Date.now, private readonly agentOpen: (id: string) => boolean = () => false) {
     this.file = path.join(manager.getSettings().dataDir, "control-actions.json");
-    this.actions = readAgentJson<ControlActionRequest[]>(this.file, []).filter(action => Date.parse(action.expiresAt) > this.now());
+    const stored = readAgentJson<ControlActionRequest[]>(this.file, []);
+    this.actions = stored.filter(action => Date.parse(action.expiresAt) > this.now());
+    if (stored.length !== this.actions.length) this.save();
     if (this.actions.length) this.schedule();
-    else if (readAgentJson<unknown[]>(this.file, []).length) this.save();
   }
 
   private target(consoleId: string, runId?: string) {
@@ -32,7 +33,7 @@ export class ExternalControl {
     const binding = this.bindings.get(consoleId);
     if (!binding || controlId !== undefined && binding.id !== controlId) throw new Error("Control binding not found");
     const record = this.target(consoleId, binding.runId);
-    if (!["starting", "running", "ready"].includes(record.status)) { this.bindings.delete(consoleId); throw new Error("Console is closed"); }
+    if (!["starting", "running", "ready"].includes(record.status) && !(record.runtimeAgent && this.agentOpen(consoleId))) { this.bindings.delete(consoleId); throw new Error("Console is closed"); }
     return binding;
   }
 
@@ -47,7 +48,7 @@ export class ExternalControl {
   acquire(consoleId: string, runId: string, serviceId: string, panel?: ControlPanel): ControlBinding {
     runtimeId(serviceId, "serviceId");
     const record = this.target(consoleId, runId);
-    if (!record.runId || !["starting", "running", "ready"].includes(record.status)) throw new Error("Console is not running");
+    if (!record.runId || !["starting", "running", "ready"].includes(record.status) && !(record.runtimeAgent && this.agentOpen(consoleId))) throw new Error("Console is not running");
     this.get(consoleId);
     const old = this.bindings.get(consoleId);
     if (old && old.serviceId !== serviceId) throw new Error("CONTROL_CONFLICT");
@@ -84,21 +85,26 @@ export class ExternalControl {
     binding.expiresAt = new Date(this.now() + panelTtl).toISOString();
   }
 
-  submit(consoleId: string, body: { runId: string; controlId: string; revision: number; actionId: string; text?: string; requestId: string }): ControlActionRequest {
+  submit(consoleId: string, body: { runId: string; controlId: string; revision: number; actionId: string; text?: string; requestId: string; clickedAt?: string }): ControlActionRequest {
     this.prune(); runtimeId(body.requestId, "requestId");
     const before = this.actions.find(action => action.requestId === body.requestId && action.consoleId === consoleId);
     if (before) {
       if (before.runId !== body.runId || before.controlId !== body.controlId || before.actionId !== body.actionId || before.text !== body.text) throw new Error("Request id conflict");
       return structuredClone(before);
     }
+    const clickedAt = body.clickedAt === undefined ? this.now() : Date.parse(body.clickedAt);
+    if (!Number.isFinite(clickedAt) || clickedAt > this.now() + 1000 || clickedAt + actionTtl <= this.now()) throw new Error("Action click expired or invalid");
     this.target(consoleId, body.runId);
     const binding = this.current(consoleId, body.controlId);
     if (!binding.panel || Date.parse(binding.expiresAt!) <= this.now() || binding.revision !== body.revision) throw new Error("Panel changed or expired");
     const action = binding.panel.actions.find(item => item.id === body.actionId);
     if (!action) throw new Error("Action not found");
     if (action.dialog ? typeof body.text !== "string" || body.text.length > 8192 || action.dialog.required && !body.text.trim() : body.text !== undefined) throw new Error("Invalid action text");
-    const request: ControlActionRequest = { id: crypto.randomUUID(), requestId: body.requestId, consoleId, runId: body.runId, controlId: binding.id, serviceId: binding.serviceId, actionId: action.id, ...(action.dialog ? { text: body.text } : {}), createdAt: new Date(this.now()).toISOString(), expiresAt: new Date(this.now() + actionTtl).toISOString(), status: "pending" };
-    this.actions.push(request); this.save(); this.schedule();
+    const createdAt = Math.min(clickedAt, this.now());
+    const request: ControlActionRequest = { id: crypto.randomUUID(), requestId: body.requestId, consoleId, runId: body.runId, controlId: binding.id, serviceId: binding.serviceId, actionId: action.id, ...(action.dialog ? { text: body.text } : {}), createdAt: new Date(createdAt).toISOString(), expiresAt: new Date(createdAt + actionTtl).toISOString(), status: "pending" };
+    this.actions.push(request);
+    try { this.save(); } catch (error) { this.actions.pop(); throw error; }
+    this.schedule();
     return structuredClone(request);
   }
 
@@ -113,8 +119,10 @@ export class ExternalControl {
     if (!action) throw new Error("Action expired or not found");
     if (!["accepted", "completed", "rejected"].includes(status) || message !== undefined && (typeof message !== "string" || message.length > 8192)) throw new Error("Invalid action result");
     if (["completed", "rejected"].includes(action.status) && (action.status !== status || action.message !== message)) throw new Error("Action already resolved");
+    const previous = { ...action };
     action.status = status as ControlActionRequest["status"]; action.message = message;
-    this.save(); return structuredClone(action);
+    try { this.save(); } catch (error) { action.status = previous.status; action.message = previous.message; throw error; }
+    return structuredClone(action);
   }
 
   private prune(): void {

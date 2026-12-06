@@ -7,7 +7,7 @@ import { createCodexSession } from "../src/server/folders/codexSession.mjs";
 describe("Codex session bootstrap", () => {
   let directory: string;
   beforeEach(() => { directory = fs.mkdtempSync(path.join(os.tmpdir(), "yconhost-codex-rpc-")); });
-  afterEach(() => { fs.rmSync(directory, { recursive: true, force: true }); });
+  afterEach(() => { fs.rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
 
   function fixture(mode = "success") {
     const file = path.join(directory, "server.mjs");

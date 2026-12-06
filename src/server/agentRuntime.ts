@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
 import type { AgentEvent, AgentLaunch, AgentRun, ModelSelection } from "../shared/agentRuntime.js";
 import type { ConsoleManager } from "./consoleManager.js";
 import type { FolderService } from "./folderService.js";
@@ -12,6 +14,23 @@ interface AgentSlot { consoleId: string; externalKey?: string; lastLaunch?: Agen
 interface AgentSession { id: string; selection: ModelSelection; home?: string; nativeSessionId?: string; runIds: string[] }
 interface Operation { requestId: string; signature: string; kind: "create" | "start" | "stop"; consoleId: string; runId?: string }
 interface Registry { slots: AgentSlot[]; sessions: AgentSession[]; operations: Operation[]; runs: Array<{ id: string; consoleId: string }> }
+
+function signature(value: unknown): string {
+  const normalize = (item: any): any => Array.isArray(item) ? item.map(normalize) : item && typeof item === "object" ? Object.fromEntries(Object.keys(item).sort().filter(key => item[key] !== undefined).map(key => [key, normalize(item[key])])) : item;
+  return crypto.createHash("sha256").update(JSON.stringify(normalize(value))).digest("hex");
+}
+
+function checkExternalSession(nativeId: string): void {
+  if (process.platform !== "win32") return;
+  const output = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new(); Get-CimInstance Win32_Process -Filter \"Name='codex.exe' OR Name='claude.exe' OR Name='node.exe'\" | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"
+  ], { encoding: "utf8", windowsHide: true, timeout: 10_000, maxBuffer: 4 * 1024 * 1024 });
+  const parsed = output.trim() ? JSON.parse(output) : [];
+  const rows: Array<{ ProcessId: number; CommandLine?: string }> = Array.isArray(parsed) ? parsed : [parsed];
+  const escaped = nativeId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`(?:\\bresume|--resume|--session-id|-r)(?:=|\\s+)["']?${escaped}(?:["']|\\s|$)`, "i");
+  if (rows.some(row => row.ProcessId !== process.pid && pattern.test(row.CommandLine ?? ""))) throw new Error("SESSION_BUSY: an existing CLI owns this session");
+}
 
 export class AgentRuntime {
   readonly catalog: AgentCatalog;
@@ -38,31 +57,34 @@ export class AgentRuntime {
 
   create(body: { requestId: string; name: string; project?: string; cwd: string; persistent: boolean; externalKey?: string }) {
     return this.serial(async () => {
-      const signature = JSON.stringify(["create", body]);
-      const before = this.previous(body.requestId, signature);
+      const key = signature(["create", body]);
+      const before = this.previous(body.requestId, key);
       if (before) return this.manager.get(before.consoleId);
       if (typeof body.persistent !== "boolean" || typeof body.name !== "string" || !body.name.trim() || !body.cwd || !path.isAbsolute(body.cwd) || !fs.statSync(body.cwd).isDirectory()) throw new Error("name, existing absolute cwd and explicit persistent boolean are required");
       if (body.externalKey !== undefined) runtimeId(body.externalKey, "externalKey");
       const existing = body.externalKey && this.registry.slots.find(slot => slot.externalKey === body.externalKey && this.manager.list().some(record => record.id === slot.consoleId));
-      if (existing) return this.manager.get(existing.consoleId);
+      if (existing) { this.registry.operations.push({ requestId: body.requestId, signature: key, kind: "create", consoleId: existing.consoleId }); this.save(); return this.manager.get(existing.consoleId); }
       await this.folders.ensureManual(body.project || "Agents");
-      const record = this.manager.registerConsole({ name: body.name.trim(), project: body.project || "Agents", cwd: body.cwd, persistent: body.persistent, command: "", shell: process.execPath, args: [], gatherErrors: false, runtimeAgent: true });
+      const record = this.manager.registerConsole({ name: body.name.trim(), project: body.project || "Agents", cwd: body.cwd, persistent: body.persistent, command: "", shell: process.execPath, args: [], noRun: true, gatherErrors: false, runtimeAgent: true });
       this.registry.slots.push({ consoleId: record.id, externalKey: body.externalKey });
-      this.registry.operations.push({ requestId: body.requestId, signature, kind: "create", consoleId: record.id }); this.save();
+      this.registry.operations.push({ requestId: body.requestId, signature: key, kind: "create", consoleId: record.id }); this.save();
       return record;
     });
   }
 
   start(consoleId: string, launch: AgentLaunch, requestId: string) {
     return this.serial(async () => {
-      const signature = JSON.stringify(["start", consoleId, launch]);
-      const before = this.previous(requestId, signature);
+      const key = signature(["start", consoleId, launch]);
+      const before = this.previous(requestId, key);
       if (before) return this.get(before.runId!);
       const slot = this.slot(consoleId);
       const record = this.manager.get(consoleId);
       if (["starting", "running", "ready"].includes(record.status)) throw new Error("RUN_ACTIVE");
       if (!launch || typeof launch.input !== "string" && (!launch.input || typeof launch.input !== "object" || Array.isArray(launch.input)) || JSON.stringify(launch.input).length > 512 * 1024) throw new Error("Text or structured input up to 512 KiB is required");
       const { selection, account } = this.catalog.resolve(launch);
+      if (launch.alias !== undefined && (selection.provider !== "claude" || typeof launch.alias !== "string" || !launch.alias.trim() || launch.alias.length > 200)) throw new Error("alias is a Claude CLI session name up to 200 characters; use the console name for other providers");
+      if (launch.instructions !== undefined && (typeof launch.instructions !== "string" || launch.instructions.length > 65536 || !["codex", "claude"].includes(selection.provider))) throw new Error("Additional instructions up to 64 KiB are supported by CLI adapters");
+      if (launch.mcpConfigFile !== undefined && (selection.provider !== "claude" || typeof launch.mcpConfigFile !== "string" || !path.isAbsolute(launch.mcpConfigFile) || !fs.statSync(launch.mcpConfigFile).isFile())) throw new Error("mcpConfigFile must be an existing Claude configuration file");
       let session = launch.sessionRef ? this.registry.sessions.find(item => item.id === launch.sessionRef) : undefined;
       if (launch.sessionRef && !session) throw new Error("Session not found");
       if (session) {
@@ -71,6 +93,7 @@ export class AgentRuntime {
         this.refreshSession(session);
         if (!session.nativeSessionId) throw new Error("Session identity is unknown; cannot resume");
         if (session.runIds.some(id => ["starting", "running", "unknown"].includes(this.get(id).status)) || this.manager.list().some(item => item.id !== consoleId && ["starting", "running", "ready"].includes(item.status) && item.command.includes(session!.nativeSessionId!))) throw new Error("SESSION_BUSY");
+        checkExternalSession(session.nativeSessionId);
       } else {
         session = { id: crypto.randomUUID(), selection, home: account.home, runIds: [] };
         this.registry.sessions.push(session);
@@ -78,14 +101,14 @@ export class AgentRuntime {
       const id = crypto.randomUUID();
       const run: AgentRun = { id, consoleId, requestId, selection, sessionRef: session.id, status: "starting", startedAt: new Date().toISOString() };
       const directory = this.directory(id);
-      writeAgentJson(path.join(directory, "launch.json"), { run, provider: { selection, account, cwd: record.cwd, input: launch.input, nativeSessionId: session.nativeSessionId, alias: launch.alias, resume: Boolean(launch.sessionRef) } });
+      writeAgentJson(path.join(directory, "launch.json"), { run, provider: { selection, account, cwd: record.cwd, input: launch.input, nativeSessionId: session.nativeSessionId, alias: launch.alias, instructions: launch.instructions, mcpConfigFile: launch.mcpConfigFile, resume: Boolean(launch.sessionRef) } });
       writeAgentJson(path.join(directory, "state.json"), run);
       session.runIds.push(id); this.registry.runs.push({ id, consoleId });
-      this.registry.operations.push({ requestId, signature, kind: "start", consoleId, runId: id });
+      this.registry.operations.push({ requestId, signature: key, kind: "start", consoleId, runId: id });
       slot.lastLaunch = { ...launch, input: "" }; slot.closedAt = undefined;
       this.save();
       const worker = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./agentWorkerMain.ts" : "./agentWorkerMain.js", import.meta.url));
-      const args = [...(worker.endsWith(".ts") ? ["--import", "tsx"] : []), worker, directory];
+      const args = [...(worker.endsWith(".ts") ? ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href] : []), worker, directory];
       // Run under the existing terminal broker so HTTP restarts never own this process.
       this.manager.configureLaunch(consoleId, process.execPath, args, `${selection.provider}: ${selection.model}`);
       const started = this.manager.start(consoleId, true);
@@ -102,11 +125,25 @@ export class AgentRuntime {
     const directory = this.directory(id);
     const run = readAgentJson<AgentRun>(path.join(directory, "state.json"), undefined!);
     if (!run) throw new Error("Agent run state unavailable");
+    const consoleRecord = this.manager.list().find(item => item.id === run.consoleId);
+    if (consoleRecord?.persistent === false) this.manager.get(consoleRecord.id);
     const binding = readAgentJson<{ consoleRunId?: string }>(path.join(directory, "binding.json"), {});
     run.consoleRunId = binding.consoleRunId;
     if (["starting", "running"].includes(run.status)) {
       const record = this.manager.list().find(item => item.id === run.consoleId);
-      if (!record || record.status === "exited" || record.status === "idle" && run.status === "running" || binding.consoleRunId && record.runId && binding.consoleRunId !== record.runId) run.status = "unknown";
+      if (!record || record.status === "exited" || record.status === "idle" && run.status === "running" || binding.consoleRunId && record.runId && binding.consoleRunId !== record.runId) {
+        run.status = "unknown";
+        if (!run.pid && record?.status === "exited" && record.runtimeConnected !== false) { run.status = "failed"; run.error = "Agent process exited before initializing"; }
+        if (run.pid) {
+          try { process.kill(run.pid, 0); }
+          catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+              run.status = fs.existsSync(path.join(directory, "stop.json")) || this.registry.slots.find(slot => slot.consoleId === run.consoleId)?.closedAt ? "stopped" : "failed";
+              run.error = run.status === "failed" ? "Agent process exited without a final result" : undefined;
+            }
+          }
+        }
+      }
     }
     return { ...run, capabilities: providerCapabilities(run.selection.provider) };
   }
@@ -138,6 +175,7 @@ export class AgentRuntime {
     runtimeId(nativeSessionId, "nativeSessionId");
     const { selection, account } = this.catalog.resolve(launch);
     if (!providerCapabilities(selection.provider).resumeSession) throw new Error("Provider does not support native sessions");
+    for (const session of this.registry.sessions) this.refreshSession(session);
     const old = this.registry.sessions.find(session => session.nativeSessionId === nativeSessionId && session.selection.provider === selection.provider && session.home === account.home);
     if (old) return structuredClone(old);
     const session: AgentSession = { id: crypto.randomUUID(), selection, home: account.home, nativeSessionId, runIds: [] };
@@ -151,17 +189,25 @@ export class AgentRuntime {
   }
   close(consoleId: string): void { const slot = this.registry.slots.find(slot => slot.consoleId === consoleId); if (slot) { slot.closedAt = new Date().toISOString(); this.save(); } }
   stop(id: string, requestId: string) {
-    const run = this.get(id); const signature = JSON.stringify(["stop", id]);
-    const before = this.previous(requestId, signature); if (before) return this.get(id);
+    const run = this.get(id); const key = signature(["stop", id]);
+    const before = this.previous(requestId, key); if (before) return this.get(id);
     const record = this.manager.get(run.consoleId);
     if (run.consoleRunId && record.runId !== run.consoleRunId) throw new Error("STALE_RUN");
-    if (["starting", "running", "unknown"].includes(run.status)) this.manager.stop(run.consoleId);
-    this.registry.operations.push({ requestId, signature, kind: "stop", consoleId: run.consoleId, runId: id }); this.save();
+    if (["starting", "running", "unknown"].includes(run.status)) {
+      this.close(run.consoleId);
+      writeAgentJson(path.join(this.directory(id), "stop.json"), { at: new Date().toISOString() });
+      this.manager.stop(run.consoleId);
+    }
+    this.registry.operations.push({ requestId, signature: key, kind: "stop", consoleId: run.consoleId, runId: id }); this.save();
     return { ...run, stopRequested: true };
   }
   input(id: string, input: AgentLaunch["input"], requestId: string) {
     const run = this.get(id);
+    const launch = { ...this.slot(run.consoleId).lastLaunch, ...run.selection, sessionRef: run.capabilities.resumeSession ? run.sessionRef : undefined, input };
+    const before = this.previous(requestId, signature(["start", run.consoleId, launch]));
+    if (before) return Promise.resolve(this.get(before.runId!));
+    if (this.registry.runs.filter(item => item.consoleId === run.consoleId).at(-1)?.id !== id) throw new Error("STALE_RUN");
     if (["starting", "running", "unknown"].includes(run.status)) throw new Error("INPUT_UNSUPPORTED: this single-shot adapter cannot accept live input; wait for completion");
-    return this.start(run.consoleId, { ...run.selection, sessionRef: run.capabilities.resumeSession ? run.sessionRef : undefined, input }, requestId);
+    return this.start(run.consoleId, launch, requestId);
   }
 }

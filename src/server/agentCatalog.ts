@@ -61,22 +61,24 @@ export class AgentCatalog {
 
   private validate(config: AgentConfiguration): AgentConfiguration {
     if (!config || !Array.isArray(config.accounts) || !config.defaults || !config.principal || config.accounts.length > 100) throw new Error("Invalid agent configuration");
+    if (Object.keys(config).some(key => !["defaults", "principal", "accounts"].includes(key))) throw new Error("Unknown configuration field");
     const seen = new Set<string>();
     for (const account of config.accounts) {
       runtimeId(account.id, "account");
       if (!providerIds.includes(account.provider) || seen.has(`${account.provider}:${account.id}`)) throw new Error("Invalid or duplicate account");
       seen.add(`${account.provider}:${account.id}`);
-      for (const field of ["home", "credentialFile", "endpoint", "executable"] as const) if (account[field] !== undefined && (typeof account[field] !== "string" || /[\0\r\n]/.test(account[field]!) || account[field]!.length > 4096)) throw new Error(`Invalid account ${field}`);
-      for (const field of ["home", "credentialFile"] as const) if (account[field] && !path.isAbsolute(account[field]!)) throw new Error(`${field} must be absolute`);
+      for (const field of ["home", "credentialFile", "endpoint", "executable", "mcpConfigFile"] as const) if (account[field] !== undefined && (typeof account[field] !== "string" || /[\0\r\n]/.test(account[field]!) || account[field]!.length > 4096)) throw new Error(`Invalid account ${field}`);
+      for (const field of ["home", "credentialFile", "mcpConfigFile"] as const) if (account[field] && !path.isAbsolute(account[field]!)) throw new Error(`${field} must be absolute`);
+      if (account.mcpConfigFile && account.provider !== "claude") throw new Error("mcpConfigFile is for Claude; Codex reads MCP from its selected home/config.toml");
       if (account.endpoint) { const url = new URL(account.endpoint); if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("Invalid account endpoint"); }
       if (account.args !== undefined && (!Array.isArray(account.args) || account.args.some(arg => typeof arg !== "string" || /[\0\r\n]/.test(arg)))) throw new Error("Invalid executable args");
-      if (Object.keys(account).some(key => !["id", "provider", "home", "credentialFile", "endpoint", "executable", "args"].includes(key))) throw new Error("Use a credential file, not inline secrets");
+      if (Object.keys(account).some(key => !["id", "provider", "home", "credentialFile", "endpoint", "executable", "args", "mcpConfigFile"].includes(key))) throw new Error("Use a credential file, not inline secrets");
     }
     this.validateSelection(config.principal);
     if (!seen.has(`${config.principal.provider}:${config.principal.account}`)) throw new Error("Principal account not found");
     for (const provider of providerIds) {
       const selected = config.defaults[provider];
-      if (!selected) throw new Error("Missing provider defaults");
+      if (!selected || typeof selected.model !== "string") throw new Error("Missing or invalid provider defaults");
       this.validateSelection({ provider, ...selected, model: selected.model || "not-configured" });
       if (!seen.has(`${provider}:${selected.account}`)) throw new Error(`Default account not found for ${provider}`);
     }

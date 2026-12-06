@@ -70,6 +70,33 @@ it("rejects stale runs and dialog revisions and never turns action names into co
   expect(factory.sessions[1].writes).toEqual([]);
 });
 
+it("never extends the delivery window when a lost click is retried after expiry", () => {
+  const record = manager.create({ project: "Tests" });
+  const binding = control.acquire(record.id, record.runId!, "service-a", panel);
+  const body = { runId: record.runId!, controlId: binding.id, revision: binding.revision, actionId: "one", requestId: "delayed-click", clickedAt: new Date(now).toISOString() };
+  const first = control.submit(record.id, body);
+  now += 179_999;
+  expect(control.submit(record.id, body).expiresAt).toBe(first.expiresAt);
+  now++;
+  control.update(record.id, record.runId!, binding.id, panel);
+  expect(() => control.submit(record.id, { ...body, revision: binding.revision + 1 })).toThrow("expired");
+  expect(control.events("service-a")).toEqual([]);
+});
+
+it("removes expired disk entries immediately on restart even when newer actions remain", () => {
+  const record = manager.create({ project: "Tests" });
+  let binding = control.acquire(record.id, record.runId!, "service-a", panel);
+  const body = { runId: record.runId!, controlId: binding.id, revision: binding.revision, actionId: "one", requestId: "early" };
+  control.submit(record.id, body);
+  now += 120_000;
+  binding = control.update(record.id, record.runId!, binding.id, panel);
+  control.submit(record.id, { ...body, revision: binding.revision, requestId: "late" });
+  control.dispose(); now += 60_000;
+  control = new ExternalControl(manager, () => now);
+  const stored = JSON.parse(fs.readFileSync(path.join(directory, "control-actions.json"), "utf8"));
+  expect(stored.map((item: any) => item.requestId)).toEqual(["late"]);
+});
+
 it("has equivalent HTTP/MCP control operations without changing existing input APIs", async () => {
   const app = createApp(manager);
   try {

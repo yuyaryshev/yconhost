@@ -401,6 +401,11 @@ h2 {
 .runtime-action-status, .runtime-error { padding: 4px 16px; font-size: 13px; }
 .runtime-error { color: var(--danger); }
 .runtime-form { display: grid; gap: 10px; min-width: 0; padding: 0; border: 0; }
+.runtime-dialog { max-height: calc(100dvh - 32px); overflow-y: auto; }
+.runtime-settings { grid-template-rows: auto minmax(0, 1fr); }
+.runtime-settings > form { min-height: 0; overflow-y: auto; }
+.runtime-settings .dialog-actions { position: sticky; bottom: 0; padding-top: 10px; background: var(--panel-bg-strong); }
+.runtime-settings .runtime-form button { background: var(--surface-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 4px; padding: 5px 10px; cursor: pointer; }
 .runtime-selection { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 8px; min-width: 0; }
 .runtime-selection label, .runtime-account label { min-width: 0; display: grid; gap: 4px; font-size: 13px; color: var(--text-muted); }
 .runtime-form h3 { margin: 8px 0 0; font-size: 14px; }
@@ -411,6 +416,7 @@ h2 {
   width: 100%; min-width: 0; background: var(--surface-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 4px; padding: 5px 8px;
 }
 .agent-console-controls textarea { resize: vertical; min-height: 80px; max-height: 360px; }
+.runtime-final-output { margin: 8px -16px -10px; padding: 12px 16px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; background: var(--terminal-bg); font-family: courier-new, courier, monospace; font-size: 15px; }
 .runtime-run-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 13px; }
 .runtime-run-actions .checkbox-label { display: flex; align-items: center; gap: 5px; }
 .runtime-run-actions input[type="checkbox"] { width: auto; }

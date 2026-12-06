@@ -1356,7 +1356,7 @@ function TerminalPane({
               <button onClick={() => post("signal", { signal: "ctrl+c" })}>Ctrl+C</button>
               {!consoleRecord.runtimeAgent ? <button onClick={() => post(canRestart ? "restart" : "start")}>{canRestart ? "Restart" : "Start"}</button> : null}
               {consoleRecord.nativeCli && canRestart ? <button disabled={nativeBusy} onClick={() => void toggleNative()}>{consoleRecord.nativeCli.visible ? "Скрыть native cli" : "Показать native cli"}</button> : null}
-              {consoleRecord.project === "Default" || canRestart ? <button onClick={onClose}>{consoleRecord.project === "Default" && !canRestart ? "Delete" : "Close"}</button> : null}
+              {consoleRecord.project === "Default" || canRestart || consoleRecord.runtimeAgent ? <button onClick={onClose}>{consoleRecord.project === "Default" && !canRestart ? "Delete" : "Close"}</button> : null}
               <ConsoleActionsMenu key={consoleRecord.id} consoleRecord={consoleRecord} onEditConfig={onEditConfig} onDelete={onDeleteConfig} />
             </> : null}
           </div>
@@ -1365,12 +1365,12 @@ function TerminalPane({
       </div>, toolbarHost) : null}
       {nativeError ? <div role="alert">{nativeError}</div> : null}
       {!isReadonly ? <ExternalControlPanel key={`control-${consoleRecord.id}`} consoleId={consoleRecord.id} /> : null}
-      {consoleRecord.runtimeAgent ? <AgentConsoleControls key={`agent-${consoleRecord.id}`} consoleId={consoleRecord.id} onChanged={onChanged} /> : null}
+      {consoleRecord.runtimeAgent ? <AgentConsoleControls key={`agent-${consoleRecord.id}`} consoleId={consoleRecord.id} onChanged={onChanged} processActive={canRestart} /> : null}
       <PinnedText key={consoleRecord.id} consoleId={consoleRecord.id} cwd={consoleRecord.cwd} text={consoleRecord.pinned_text} variables={consoleRecord.pinnedVariables} />
       {!cardsCollapsed ? <CardsPanel cards={filteredCards} /> : null}
-      <div className="terminal-stage" ref={stageRef}>
+      <div className="terminal-stage" ref={stageRef} hidden={consoleRecord.runtimeAgent && !canRestart}>
         <div ref={hostRef} className="terminal-host" hidden={!isReadonly && !canRestart} inert={Boolean(screenSelection)} />
-        {!isReadonly && !canRestart ? <DisabledConsoleOverlay consoleRecord={consoleRecord} /> : null}
+        {!isReadonly && !canRestart && !consoleRecord.runtimeAgent ? <DisabledConsoleOverlay consoleRecord={consoleRecord} /> : null}
         {screenSelection?.consoleId === consoleRecord.id ? <ScreenSelection snapshot={screenSelection.snapshot} onClose={closeScreenSelection} /> : null}
       </div>
       {debugMode ? <ErrorDebugPanel matches={cards.map((card) => ({ id: card.id, createdAt: card.createdAt, line: card.title, reason: `${card.kind} ${card.category}` }))} /> : null}

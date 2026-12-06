@@ -35,13 +35,22 @@ reference credential files, never inline keys. ChatGPT uses the existing
 Symcode Lite credential shape and authorized direct-use scope. JEV accepts
 a key file. No login or paid request is made during catalog reads.
 
+Codex reads instructions/MCP from the chosen working directory and profile's
+`config.toml`; the default profile is the local ycodex overlay. When importing
+Garden sessions, configure the exact previous profile home, not this default.
+Claude also reads the repository AGENTS.md and accepts `mcpConfigFile` in an
+account or launch. CLI launches accept additional `instructions`; Claude
+accepts `alias` as its native session name. Paths refer to existing local
+files; no source configuration or credentials are copied from Garden.
+
 ## HTTP And MCP
 
 - `GET /api/runtime/catalog`, `PUT /api/runtime/configuration`.
 - `POST /api/runtime/consoles`: name/cwd/project, explicit persistent,
   requestId, optional externalKey; returns an idle console.
 - `POST /api/runtime/consoles/:id/runs`: requestId and launch containing
-  provider/account/model/reasoningEffort/sessionRef/input.
+  provider/account/model/reasoningEffort/sessionRef/input, optional CLI
+  instructions, Claude mcpConfigFile/alias.
 - `GET /api/runtime/consoles/:id`, `/runs`, `/runs/:id`, `/runs/:id/events?after=N`.
 - `POST /api/runtime/runs/:id/input` or `/stop`; `GET /operations/:requestId`.
 - `GET/POST /api/runtime/sessions`; import references an exact CLI session.
@@ -62,14 +71,82 @@ dialog is `{title,text?,required?}`. It is plain text, not executable markup.
 TTL is 60 seconds. Expiry hides the panel without closing the process.
 
 `POST /api/consoles/:id/control/actions` takes runId/controlId/revision,
-actionId/text/requestId. Cancel generates no action. `GET
+actionId/text/requestId and optional clickedAt (ISO timestamp). The UI always
+supplies the original click/OK time on retries. Cancel generates no action. `GET
 /api/runtime/control/events?serviceId=...` polls pending actions. `POST
 /api/runtime/control/actions/:id` returns serviceId/status/message;
 status is accepted/completed/rejected. MCP uses `console_control_*` tools.
 
-Actions expire 180 seconds after acceptance, regardless of delivery or ACK.
+Actions expire 180 seconds after the original click/OK, regardless of delivery
+or ACK. Non-UI callers omitting clickedAt use the server's reception time.
 Polling and retries do not extend the window. The queue is atomically replaced
 without a backup retaining expired actions. All services are equal; bindings
 do not block manual input or stateless MCP clients. runId and panel revision
 prevent redirecting an old dialog to another execution. No task pause/cancel
 semantics, role system or coordinator-generation protocol is added.
+
+## Garden Integration
+
+Garden's owner implements its AgentExecutor client; no Garden code is changed
+here. Suggested sequence:
+
+1. Read the catalog; configure the exact existing CLI profiles/MCP. Create a
+   slot with persistent=true and a stable externalKey for the Garden agent.
+2. Import an existing native session if needed. Start with a unique requestId;
+   keep the returned run.id and sessionRef. On transport failure reconcile
+   `/operations/:requestId`; do not launch a second execution blindly.
+3. Poll run events with a cursor. Each event includes sequence, at, runId and
+   requestId. Message events carry text; tool events carry id/command/output
+   and, where reported, exitCode. Map these to Garden's runtime/watchdog events.
+   Final run state holds result, usage/error and the actual frozen selection.
+   pid is the durable worker PID, not a locally owned ChildProcess.
+   Poll run state as well as events: a forcibly killed worker cannot append
+   its own final event, but the host still reports the termination.
+4. Bind the panel using consoleRunId (the terminal execution ID), not run.id
+   (the LLM turn ID). Renew before 60 seconds. Poll button events; deduplicate
+   by action id, ACK accepted, then report completed/rejected. Check the event's
+   original runId rather than redirecting it to another execution.
+5. Only Garden implements pause, timer reset, cancellation explanation and
+   CHAT. No button name executes a console command. No manual input event is
+   sent to Garden. End of a completed LLM turn preserves the slot and panel;
+   the next turn resumes the same session but gets new execution IDs.
+6. A completed turn is not console closure. Read logical closedAt from
+   `/runtime/consoles/:id`. Explicit Close/stop clears the binding; a changed
+   startedAt means HTTP restarted and old bindings/pauses must not be restored.
+   The process itself can still be running. Garden must clear its pause on
+   closure/restart and restrict its pause MCP tools to direct user instructions.
+
+An accepted action stops redelivery, so persist its outcome before ACK; if
+processing is uncertain, reconcile by its stable id. Pull delivery is not an
+exactly-once execution guarantee: the receiving service deduplicates effects.
+No special coordinator fencing or role system is required.
+
+## Verification
+
+2026-12-06/07: TypeScript and isolated Vite production build passed. Full suite:
+194 tests in 30 files passed (including pre-existing shell/cards/folders/clipboard/MCP
+regressions). Real Windows ConPTY and yopenconsole tests retain the same worker
+PID across HTTP ownership loss, resume the exact CLI session and kill a test
+grandchild on explicit stop. A separate test refuses a session already owned
+by an external CLI. Windows .cmd quoting is covered as well.
+One repeated suite run exposed Windows EBUSY during old bootstrap-test directory
+cleanup; bounded filesystem retries were added without relaxing its assertions.
+
+On isolated port 4031 the compiled HTTP service used the OLD compiled terminal
+host. A real PM2 restart of only this test HTTP app preserved shell/worker
+PIDs, output, pending button delivery and exact resume. Browser checks covered
+raw shell typing, dialog Cancel/OK, ACK vs completion, plain buttons, LLM
+creation/resume, saved settings and desktop/mobile dark/light layouts. Completed
+LLM output remains selectable after process exit rather than showing a command
+overlay. Screenshots: `output/playwright/runtime-{panel,action-dialog,settings,
+agent,created}-*.png`; audit/results under `data/agent-runtime-verification`.
+
+Provider protocol/auth/error tests use fixture CLIs and local/mock HTTP, not
+paid inference or real credential refresh. Real-account compatibility should
+also be smoke-tested during each consumer's integration. In particular HTTP
+adapters intentionally do not claim live steering, tools or remote CLI resume.
+
+Production 4011 has NOT been deployed or restarted. Its dist hashes and PM2
+PIDs (HTTP 54364, terminal host 23036) matched the before/after audit. Deployment
+is pending the owner's separate confirmation. Restart ONLY the HTTP service;
+do not restart/update the terminal host, restore PM2, or auto-start consoles.

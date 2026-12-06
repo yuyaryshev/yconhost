@@ -9,6 +9,7 @@ export interface AgentAccount {
   endpoint?: string;
   executable?: string;
   args?: string[];
+  mcpConfigFile?: string;
 }
 export interface AgentConfiguration {
   defaults: Record<ProviderId, { model: string; account: string; reasoningEffort?: string }>;
@@ -23,12 +24,15 @@ export interface AgentLaunch {
   sessionRef?: string;
   input: string | Record<string, unknown>;
   alias?: string;
+  instructions?: string;
+  mcpConfigFile?: string;
 }
 export interface AgentEvent { sequence: number; at: string; type: string; data: unknown; requestId: string; runId: string }
 export interface AgentRun {
   id: string;
   consoleId: string;
   consoleRunId?: string;
+  pid?: number;
   requestId: string;
   selection: ModelSelection;
   sessionRef: string;

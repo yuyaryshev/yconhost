@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,6 +14,8 @@ export interface ProviderRequest {
   input: string | Record<string, unknown>;
   nativeSessionId?: string;
   alias?: string;
+  instructions?: string;
+  mcpConfigFile?: string;
   resume: boolean;
 }
 export interface ProviderResult { text: string; nativeSessionId?: string; usage?: Record<string, unknown> }
@@ -28,7 +30,7 @@ async function* responseChunks(body: ReadableStream<Uint8Array>): AsyncGenerator
 }
 
 export function redactAgentText(text: string, secrets: string[] = []): string {
-  for (const secret of secrets.filter(value => value.length >= 4)) text = text.split(secret).join("[redacted]");
+  for (const secret of secrets.filter(value => typeof value === "string" && value.length >= 4)) text = text.split(secret).join("[redacted]");
   return text.replace(/\b(?:apikey_|sk-)[A-Za-z0-9_-]+\b/g, "[redacted]").replace(/(Bearer\s+)[\w.+/=-]+/gi, "$1[redacted]")
     .replace(/("(?:access_token|refresh_token|api_key|apiKey|authorization)"\s*:\s*")[^"]+/gi, "$1[redacted]");
 }
@@ -92,16 +94,20 @@ export async function runProvider(request: ProviderRequest, publish: ProviderEmi
     let auth = await chatGptCredentials(file, false, signal);
     secrets.push(auth.access_token, auth.refresh_token);
     if (!auth.scopes?.includes("chatgpt.tokens.use.direct")) throw new Error("ChatGPT plan usage is not authorized by this profile");
-    const send = () => fetch(request.account.endpoint || "https://api.openai.com/v1/responses", { method: "POST", signal,
+    const send = () => {
+      if (!auth.scopes?.includes("chatgpt.tokens.use.direct")) throw new Error("ChatGPT plan usage is not authorized by this profile");
+      return fetch(request.account.endpoint || "https://api.openai.com/v1/responses", { method: "POST", signal,
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${auth.access_token}` },
       body: JSON.stringify({ model: request.selection.model, reasoning: { effort: request.selection.reasoningEffort || "medium" }, store: false, stream: true,
         input: [{ role: "user", content: typeof request.input === "string" ? request.input : JSON.stringify(request.input) }] }) });
+    };
     let response = await send();
     if (response.status === 401) { await response.body?.cancel(); auth = await chatGptCredentials(file, true, signal); secrets.push(auth.access_token, auth.refresh_token); response = await send(); }
     if (!response.ok) throw new Error(`ChatGPT HTTP ${response.status}: ${(await responseText(response)).slice(0, 4096)}`);
     if (!response.body) throw new Error("ChatGPT returned no stream");
     let pending = "", deltas = "", done: ProviderResult | undefined, bytes = 0;
     const items = new Map<number, string>();
+    const parts = new Map<string, { index: number; part: number; text: string }>();
     const decoder = new TextDecoder();
     const packet = (block: string) => {
       const data = block.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
@@ -109,10 +115,11 @@ export async function runProvider(request: ProviderRequest, publish: ProviderEmi
       const event = JSON.parse(data);
       if (["error", "response.failed", "response.incomplete"].includes(event.type)) throw new Error(`ChatGPT response failed: ${event.response?.error?.code || event.error?.code || event.type}`);
       if (event.type === "response.output_text.delta" && typeof event.delta === "string") { deltas += event.delta; emit("message.delta", { text: event.delta }); }
+      if (event.type === "response.output_text.done" && typeof event.text === "string") { const index = event.output_index ?? 0, part = event.content_index ?? 0; parts.set(`${index}:${part}`, { index, part, text: event.text }); }
       if (event.type === "response.output_item.done" && event.item?.type === "message") items.set(event.output_index ?? 0, (event.item.content ?? []).filter((part: any) => part.type === "output_text").map((part: any) => part.text ?? "").join(""));
       if (event.type === "response.completed") {
         if (event.response?.status !== "completed") throw new Error("ChatGPT response is not completed");
-        const text = event.response.output?.length ? event.response.output.filter((item: any) => item.type === "message").flatMap((item: any) => item.content ?? []).filter((part: any) => part.type === "output_text").map((part: any) => part.text ?? "").join("") : items.size ? [...items].sort(([a], [b]) => a - b).map(([, text]) => text).join("") : deltas;
+        const text = event.response.output?.length ? event.response.output.filter((item: any) => item.type === "message").flatMap((item: any) => item.content ?? []).filter((part: any) => part.type === "output_text").map((part: any) => part.text ?? "").join("") : items.size ? [...items].sort(([a], [b]) => a - b).map(([, text]) => text).join("") : parts.size ? [...parts.values()].sort((a, b) => a.index - b.index || a.part - b.part).map(part => part.text).join("") : deltas;
         done = { text, usage: event.response.usage ?? {} };
       }
     };
@@ -124,12 +131,13 @@ export async function runProvider(request: ProviderRequest, publish: ProviderEmi
     }
     pending += decoder.decode(); if (pending.trim()) packet(pending);
     if (!done) throw new Error("ChatGPT stream ended without response.completed");
+    if (!done.text.trim()) throw new Error("ChatGPT returned no final message");
     emit("message.completed", { text: done.text }); emit("usage.reported", done.usage); return safeResult(done);
   } catch (error) { throw new Error(redactAgentText(error instanceof Error ? error.message : String(error), secrets)); }
 }
 
 async function chatGptCredentials(file: string, force: boolean, signal?: AbortSignal): Promise<any> {
-  const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
+  const read = () => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { throw new Error("Cannot read ChatGPT credential file"); } };
   const original = read();
   const valid = (value: any) => typeof value.access_token === "string" && Date.parse(value.saved_at) + Number(value.expires_in) * 1000 > Date.now() + 60_000;
   if (!force && valid(original)) return original;
@@ -175,22 +183,33 @@ async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: Abo
   if (typeof request.input !== "string") throw new Error("CLI input must be text");
   const claude = request.selection.provider === "claude";
   const nativeId = request.nativeSessionId || (claude ? crypto.randomUUID() : undefined);
+  const mcpConfigFile = request.mcpConfigFile || request.account.mcpConfigFile;
+  if (mcpConfigFile && (!claude || !path.isAbsolute(mcpConfigFile) || !fs.statSync(mcpConfigFile).isFile())) throw new Error("Claude MCP config must be an existing absolute file; Codex reads its profile config.toml");
   const args = [...(request.account.args ?? []), ...(claude ? ["--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--dangerously-skip-permissions", "--model", request.selection.model,
+    ...(mcpConfigFile ? ["--mcp-config", mcpConfigFile] : []), ...(request.instructions ? ["--append-system-prompt", request.instructions] : []), ...(request.alias ? ["--name", request.alias] : []),
     ...(request.selection.reasoningEffort ? ["--effort", request.selection.reasoningEffort === "minimal" ? "low" : request.selection.reasoningEffort] : []), ...(request.resume ? ["--resume", nativeId!] : ["--session-id", nativeId!])] :
     ["exec", ...(request.resume ? ["resume", nativeId!] : ["--skip-git-repo-check", "-C", request.cwd]), "--dangerously-bypass-approvals-and-sandbox", "--json", "-m", request.selection.model,
-      ...(request.selection.reasoningEffort ? ["-c", `model_reasoning_effort="${request.selection.reasoningEffort}"`] : []), "-"])];
+      ...(request.selection.reasoningEffort ? ["-c", `model_reasoning_effort="${request.selection.reasoningEffort}"`] : []),
+      ...(request.instructions ? ["-c", `developer_instructions=${JSON.stringify(request.instructions)}`] : []), "-"])];
   let executable = request.account.executable || (claude ? "claude" : "ycodex");
   const env = agentAccountEnvironment(request.account);
   if (process.platform === "win32" && !/[\\/]/.test(executable)) executable = execFileSync("where.exe", [executable], { encoding: "utf8", windowsHide: true, env, timeout: 5000 }).trim().split(/\r?\n/).find(file => /\.(exe|cmd|bat)$/i.test(file)) || executable;
   const batch = process.platform === "win32" && /\.(cmd|bat)$/i.test(executable);
   if (batch && [executable, ...args].some(value => /[%!^\r\n]/.test(value))) throw new Error("Unsupported characters in batch executable arguments");
-  const child = batch ? spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `""${executable}" ${args.map(value => `"${value.replaceAll('"', '""')}"`).join(" ")}"`], { cwd: request.cwd, env, windowsHide: true, windowsVerbatimArguments: true, stdio: "pipe", signal }) :
-    spawn(executable, args, { cwd: request.cwd, env, windowsHide: true, stdio: "pipe", signal });
+  const child = batch ? spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `""${executable}" ${args.map(value => `"${value.replaceAll('"', '""')}"`).join(" ")}"`], { cwd: request.cwd, env, windowsHide: true, windowsVerbatimArguments: true, stdio: "pipe" }) :
+    spawn(executable, args, { cwd: request.cwd, env, windowsHide: true, stdio: "pipe" });
+  const terminate = () => {
+    if (!child.pid || child.exitCode !== null) return;
+    if (process.platform === "win32") execFile("taskkill.exe", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => undefined);
+    else child.kill("SIGTERM");
+  };
+  signal?.addEventListener("abort", terminate, { once: true });
+  if (signal?.aborted) terminate();
   const lines = createInterface({ input: child.stdout });
   let outputBytes = 0, stderr = "", failure = "", finalText = "", sessionId = nativeId, usage: Record<string, unknown> | undefined, finalSeen = false;
   const commands = new Map<string, string>();
   child.stderr.on("data", chunk => { stderr = (stderr + String(chunk)).slice(-8192); });
-  child.stdout.on("data", chunk => { outputBytes += chunk.length; if (outputBytes > maxOutput) { failure = "Provider output exceeds 16 MiB"; child.kill(); } });
+  child.stdout.on("data", chunk => { outputBytes += chunk.length; if (outputBytes > maxOutput) { failure = "Provider output exceeds 16 MiB"; terminate(); } });
   lines.on("line", line => {
     let event: any;
     try { event = JSON.parse(line); }
@@ -227,5 +246,5 @@ async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: Abo
     if (!finalSeen || !finalText.trim()) throw new Error("CLI returned no completed final response");
     if (usage) emit("usage.reported", usage);
     return { text: finalText, nativeSessionId: sessionId, usage };
-  } finally { lines.close(); }
+  } finally { signal?.removeEventListener("abort", terminate); lines.close(); }
 }

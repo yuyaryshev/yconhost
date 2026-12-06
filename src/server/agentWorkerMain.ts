@@ -23,7 +23,7 @@ async function main(): Promise<void> {
     }
   };
   const save = () => writeAgentJson(path.join(directory, "state.json"), run);
-  run.status = "running"; save(); emit("run.started", { selection: run.selection }); emit("turn.started", {});
+  run.status = "running"; run.pid = process.pid; save(); emit("run.started", { selection: run.selection }); emit("turn.started", {});
   process.stdout.write(`${run.selection.provider} · ${run.selection.model}\n`);
   try {
     const result = await runProvider(request.provider, emit);

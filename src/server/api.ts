@@ -85,7 +85,7 @@ export function createApp(manager: ConsoleManager, options: { folders?: FolderSe
   app.delete("/api/consoles/:id", route(respond((req) => { runtime.agents.close(param(req, "id")); manager.kill(param(req, "id")); return { ok: true }; })));
   app.post("/api/projects/:project/restart", route(respond((req) => manager.restartProject(param(req, "project")))));
   app.post("/api/projects/:project/restart-except-no-run", route(respond((req) => manager.restartProjectExceptNoRun(param(req, "project")))));
-  app.post("/api/projects/:project/stop", route(respond((req) => { manager.stopProject(param(req, "project")); return { ok: true }; })));
+  app.post("/api/projects/:project/stop", route(respond((req) => { for (const record of manager.list(param(req, "project"))) runtime.agents.close(record.id); manager.stopProject(param(req, "project")); return { ok: true }; })));
   app.post("/api/projects/:project/start", route(respond((req) => manager.startProject(param(req, "project")))));
   app.post("/api/projects/:project/reload", route(respond((req) => folders.listFolder(param(req, "project"), true))));
   app.post("/api/projects/:project/read", route(respond((req) => { manager.markProjectRead(param(req, "project")); return { ok: true }; })));
@@ -126,7 +126,7 @@ export function createApp(manager: ConsoleManager, options: { folders?: FolderSe
     { name: "close_console", description: "Close a console process, not its source entry. Folder policy decides whether its slot remains; external consoles are readonly.", properties: { id: string }, required: ["id"], run: (a) => { runtime.agents.close(a.id); manager.kill(a.id); return "ok"; } },
     { name: "restart_console", description: "Restart an owned console with its latest launch definition.", properties: { id: string }, required: ["id"], run: (a) => manager.restart(a.id) },
     { name: "start_console", description: "Start an idle owned console.", properties: { id: string }, required: ["id"], run: (a) => manager.start(a.id) },
-    { name: "stop_console", description: "Stop an owned console, retaining its slot.", properties: { id: string }, required: ["id"], run: (a) => { manager.stop(a.id); return "ok"; } },
+    { name: "stop_console", description: "Stop an owned console, retaining its slot.", properties: { id: string }, required: ["id"], run: (a) => { runtime.agents.close(a.id); manager.stop(a.id); return "ok"; } },
     { name: "restart_project_except_no_run", description: "Restart project consoles excluding no_run entries; external entries cannot be controlled.", properties: { project: string }, required: ["project"], run: (a) => manager.restartProjectExceptNoRun(a.project) },
     { name: "reload_project_config", description: "Reread folder source using list(context). Works for my_wins and scripted; never launches commands.", properties: { project: string }, required: ["project"], run: (a) => folders.listFolder(a.project, true) },
     { name: "set_console_gather_errors", description: "Enable/disable error cards; enabled=null restores folder inheritance.", properties: { id: string, enabled: { type: ["boolean", "null"] } }, required: ["id", "enabled"], run: (a) => manager.setGatherErrors(a.id, a.enabled) },
