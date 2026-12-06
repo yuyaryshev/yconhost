@@ -42,6 +42,7 @@ it("renames the exact native profile through HTTP/MCP without inference and repo
   expect(log.every(call => ["initialize", "initialized", "thread/read", "thread/name/set"].includes(call.method))).toBe(true);
   expect(log.filter(call => call.params?.threadId).every(call => call.params.threadId === nativeId)).toBe(true);
   expect(log.some(call => call.args.includes("--bypass-safety-y"))).toBe(false);
+  for (const pid of new Set<number>(log.map(call => call.pid))) expect(() => process.kill(pid, 0)).toThrow();
   expect(factory.sessions).toHaveLength(0);
   const catalog = await request(app).get("/api/runtime/catalog").expect(200);
   expect(catalog.body.providers.find((item: any) => item.id === "codex").capabilities.renameSession).toBe(true);
@@ -54,6 +55,18 @@ it("does not follow a changed account home or a new default into another profile
   expect(await agents.renameSession(imported.id, "not elsewhere")).toMatchObject({ home, supported: true, renamed: false, message: expect.stringContaining("exact original") });
   expect(fs.existsSync(path.join(home, "fixture-metadata-calls.jsonl"))).toBe(false);
   expect(fs.readdirSync(other)).toEqual([]);
+});
+
+it("renames native metadata without stopping or replacing an active console execution", async () => {
+  const imported = session();
+  const slot = await agents.create({ name: "active", cwd: directory, persistent: true, requestId: "active-slot" });
+  const run = await agents.start(slot.id, { provider: "codex", account: "named", sessionRef: imported.id, input: "fake running turn" }, "active-run");
+  const before = manager.get(slot.id);
+  expect(await agents.renameSession(imported.id, "renamed while active")).toMatchObject({ supported: true, renamed: true });
+  expect(manager.get(slot.id)).toMatchObject({ status: "running", runId: before.runId, pid: before.pid });
+  expect(agents.get(run.id).sessionRef).toBe(imported.id);
+  expect(factory.sessions).toHaveLength(1);
+  expect(factory.sessions[0].killed).toBe(false);
 });
 
 it("returns explicit unsupported for Claude and HTTP providers, without spawning metadata or inference", async () => {

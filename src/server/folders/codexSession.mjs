@@ -45,6 +45,7 @@ async function withCodexRpc({ cwd, env = process.env, executable = "ycodex", arg
   const child = batch
     ? spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `""${file}" ${parameters.map((arg) => `"${arg}"`).join(" ")}"`], { cwd, env, windowsHide: true, windowsVerbatimArguments: true, stdio: "pipe" })
     : spawn(file, parameters, { cwd, env, windowsHide: true, stdio: "pipe" });
+  const closed = new Promise(resolve => child.once("close", resolve));
   const lines = createInterface({ input: child.stdout });
   let serial = 0;
   let failure;
@@ -90,5 +91,12 @@ async function withCodexRpc({ cwd, env = process.env, executable = "ycodex", arg
       } else child.kill();
     }
     child.stdin.destroy();
+    child.stdout.destroy();
+    child.stderr.destroy();
+    // taskkill can finish before Node has released the child's process/pipe handles.
+    let cleanupTimer;
+    await Promise.race([closed, new Promise((_, reject) => {
+      cleanupTimer = setTimeout(() => reject(new Error("Codex metadata process cleanup timed out")), 2000);
+    })]).finally(() => clearTimeout(cleanupTimer));
   }
 }

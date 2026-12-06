@@ -207,3 +207,28 @@ automatically restarted it as PID 40272. This preceded the staging update at
 the production terminal host remains PID 23036. This pre-existing persistence
 failure was diagnosed read-only, not changed or deployed as part of the event
 contract work.
+
+### Native Session Rename Follow-Up (2026-12-07)
+
+Added runtime_rename_session and the HTTP session rename route described above.
+Codex metadata uses the same short-lived app-server connection helper as the
+existing session bootstrap, without starting/resuming a turn or changing the
+selected profile. The helper now waits for process/pipe closure after teardown;
+regression tests assert that metadata children are gone before returning.
+
+212 tests in 31 files and TypeScript passed. New tests cover HTTP/MCP parity,
+idempotent actual-name checks, unavailable/original profile routing, explicit
+Claude/HTTP unsupported, RPC unsupported/failure/readback mismatches, validation,
+and preserving an active console's PID/runId during rename. Existing bootstrap,
+providers, watchdog event provenance and terminal-host tests passed as well.
+
+The installed `D:/ProgsReady/ycodex/current/bin/codex.exe` was also tested against
+a separate temporary CODEX_HOME/YCODEX_HOME: create native metadata without a
+model turn, rename, and verify the saved name from a new app-server process.
+After an idle-window HTTP-only update of 4031, real native rename succeeded
+through HTTP and its idempotent readback through MCP. The temporary profile and
+test account were removed, leaving existing profiles/defaults unchanged. No
+LLM worker was active at update; the existing shell retained PID 67284 and its
+runId. Neither terminal host was restarted. Production dist hashes and PIDs
+40272/23036 matched the before/after audit. Artifacts: `rename-suite.json`,
+`rename-native.json`, `rename-staging.json` under the verification directory.
