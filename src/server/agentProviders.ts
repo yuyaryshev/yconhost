@@ -205,11 +205,19 @@ async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: Abo
   };
   signal?.addEventListener("abort", terminate, { once: true });
   if (signal?.aborted) terminate();
-  const lines = createInterface({ input: child.stdout });
   let outputBytes = 0, stderr = "", failure = "", finalText = "", sessionId = nativeId, usage: Record<string, unknown> | undefined, finalSeen = false;
   const commands = new Map<string, string>();
-  child.stderr.on("data", chunk => { stderr = (stderr + String(chunk)).slice(-8192); });
-  child.stdout.on("data", chunk => { outputBytes += chunk.length; if (outputBytes > maxOutput) { failure = "Provider output exceeds 16 MiB"; terminate(); } });
+  const lastActivity: Partial<Record<"stdout" | "stderr", number>> = {};
+  const activity = (channel: "stdout" | "stderr") => {
+    const now = performance.now();
+    if (lastActivity[channel] === undefined || now - lastActivity[channel]! >= 250) {
+      lastActivity[channel] = now;
+      emit("provider.activity", { channel });
+    }
+  };
+  child.stderr.on("data", chunk => { activity("stderr"); stderr = (stderr + String(chunk)).slice(-8192); });
+  child.stdout.on("data", chunk => { activity("stdout"); outputBytes += chunk.length; if (outputBytes > maxOutput) { failure = "Provider output exceeds 16 MiB"; terminate(); } });
+  const lines = createInterface({ input: child.stdout });
   lines.on("line", line => {
     let event: any;
     try { event = JSON.parse(line); }
@@ -220,7 +228,11 @@ async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: Abo
         if (typeof sessionId !== "string" || request.resume && sessionId !== nativeId) throw new Error("CLI returned a different session identity");
         emit("session.bound", { nativeSessionId: sessionId });
       }
-      if (event.type === "error" || event.type === "turn.failed") failure = typeof event.error?.message === "string" ? event.error.message : String(event.message || "Provider failed");
+      // Only protocol error envelopes carry provider provenance, never message/tool text.
+      if (event.type === "error" || event.type === "turn.failed" || event.type === "item.completed" && event.item?.type === "error" || event.type === "result" && (event.is_error || event.subtype !== "success")) {
+        emit("provider.error", event);
+        failure = String(event.error?.message || event.item?.message || event.message || event.result || event.errors?.join?.("\n") || "Provider failed");
+      }
       if (event.type === "turn.completed") { finalSeen = true; usage = event.usage; }
       if (event.type === "result") { finalSeen = true; if (event.is_error || event.subtype !== "success") failure = String(event.result || "Claude failed"); else finalText = String(event.result || ""); usage = event.usage; }
       if (event.type === "stream_event" && event.event?.delta?.type === "text_delta") emit("message.delta", { text: event.event.delta.text });
@@ -228,7 +240,15 @@ async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: Abo
         if (event.type === "item.completed") finalText = event.item.text;
         emit(event.type === "item.completed" ? "message.completed" : "message.delta", { text: event.item.text });
       }
-      if (event.item?.type === "command_execution") emit(event.type === "item.started" ? "tool.started" : "tool.completed", { id: event.item.id, command: event.item.command, output: event.item.aggregated_output, exitCode: event.item.exit_code });
+      if (event.item?.type === "command_execution") {
+        const id = event.item.id;
+        const command = event.item.command ?? commands.get(id);
+        if (event.type === "item.started") commands.set(id, command ?? "");
+        const data = { id, command, output: event.item.aggregated_output, exitCode: event.item.exit_code };
+        if (event.type === "item.started") emit("tool.started", data);
+        else if (event.type === "item.completed") { emit("tool.completed", data); commands.delete(id); }
+        else if (event.type === "item.updated" && typeof data.output === "string") emit("tool.output", data);
+      }
       for (const block of event.message?.content ?? []) {
         if (event.type === "assistant" && block.type === "text") emit("message.completed", { text: block.text });
         if (event.type === "assistant" && block.type === "tool_use" && block.name === "Bash") { commands.set(block.id, block.input?.command || ""); emit("tool.started", { id: block.id, command: block.input?.command }); }

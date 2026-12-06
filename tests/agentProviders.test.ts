@@ -17,6 +17,12 @@ async function listen(handler: http.RequestListener) {
   endpoint = `http://127.0.0.1:${(server.address() as any).port}`;
 }
 async function body(req: http.IncomingMessage) { let value = ""; for await (const chunk of req) value += chunk; return JSON.parse(value); }
+function cliSpec(provider: "codex" | "claude", source: string): ProviderRequest {
+  const fixture = path.join(directory, "protocol-fixture.cjs");
+  fs.writeFileSync(fixture, `process.stdin.resume(); process.stdin.on('end', async () => { ${source} });`);
+  return { ...spec(provider), account: { provider, id: "test", home: directory, executable: process.execPath, args: [fixture] } };
+}
+const codexFinal = [{ type: "item.completed", item: { type: "agent_message", text: "done" } }, { type: "turn.completed", usage: {} }];
 
 it("sends Ollama a plain model request without tools or fabricated sessions", async () => {
   let packet: any;
@@ -128,4 +134,102 @@ it("isolates named profiles from inherited credentials and conversation identity
   vi.stubEnv("YCODEX_HOME", "old"); vi.stubEnv("CODEX_THREAD_ID", "parent"); vi.stubEnv("ANTHROPIC_API_KEY", "inherited");
   const env = agentAccountEnvironment({ provider: "codex", id: "work", home: directory });
   expect(env.YCODEX_HOME).toBe(directory); expect(env.CODEX_THREAD_ID).toBeUndefined(); expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+});
+
+it("reports continuing stdout/stderr chunk activity before newline parsing, without copying text or idle heartbeats", async () => {
+  const request = cliSpec("codex", `
+    for (let i = 0; i < 8; i++) {
+      process.stdout.write('service-chunk ');
+      process.stderr.write('stderr-secret ');
+      await new Promise(resolve => setTimeout(resolve, 90));
+    }
+    process.stdout.write('\\n');
+    await new Promise(resolve => setTimeout(resolve, 400));
+    for (const event of ${JSON.stringify(codexFinal)}) process.stdout.write(JSON.stringify(event) + '\\n');
+  `);
+  const events: Array<{ type: string; data: any; at: number }> = [];
+  await runProvider(request, (type, data) => events.push({ type, data, at: performance.now() }));
+  for (const channel of ["stdout", "stderr"]) {
+    const activities = events.filter(event => event.type === "provider.activity" && event.data.channel === channel);
+    expect(activities.length).toBeGreaterThanOrEqual(3);
+    expect(activities.length).toBeLessThanOrEqual(channel === "stdout" ? 5 : 4);
+    expect(activities.every(event => Object.keys(event.data).join() === "channel")).toBe(true);
+    for (let i = 1; i < activities.length; i++) expect(activities[i].at - activities[i - 1].at).toBeGreaterThanOrEqual(240);
+    expect(events.indexOf(activities[0])).toBeLessThan(events.findIndex(event => event.type === "diagnostic"));
+  }
+  expect(events.some(event => event.type === "provider.error")).toBe(false);
+  const stderrActivities = events.filter(event => event.type === "provider.activity" && event.data.channel === "stderr");
+  const firstMessage = events.find(event => event.type === "message.completed")!;
+  expect(firstMessage.at - stderrActivities.at(-1)!.at).toBeGreaterThan(400);
+});
+
+const providerErrors = [
+  { type: "error", code: "rate_limit_exceeded", message: "retry later", http_status: 429, resets_at: 1800000000, window_minutes: 300 },
+  { type: "turn.failed", error: { code: "usage_limit_exceeded", type: "provider", message: "retry later", http_status: 429, reset: { at: "later" }, window: { minutes: 10080 } } },
+  { type: "item.completed", item: { type: "error", code: "context_window_exceeded", message: "context full", http_status: 400 } },
+  { type: "result", subtype: "error_max_budget_usd", is_error: true, result: "budget reached", errors: ["budget evidence"], code: "budget", http_status: 429, reset: "later", window: "session" }
+];
+it.each(providerErrors)("preserves the original $type provider error envelope with codes/status/reset/window", async envelope => {
+  const request = cliSpec(envelope.type === "result" ? "claude" : "codex", `console.log(JSON.stringify(${JSON.stringify(envelope)}));`);
+  const events: any[] = [];
+  await expect(runProvider(request, (type, data) => events.push({ type, data }))).rejects.toThrow();
+  expect(events.filter(event => event.type === "provider.error")).toEqual([{ type: "provider.error", data: envelope }]);
+});
+
+it("redacts provider error evidence without dropping its structure or inventing a quota source", async () => {
+  vi.stubEnv("PROVIDER_TEST_TOKEN", "private-test-secret");
+  const request = cliSpec("codex", `console.log(JSON.stringify({ type: 'turn.failed', error: { code: 'unknown_failure', message: 'private-test-secret Bearer secret-token sk-test_secret', access_token: 'different-access-secret', http_status: 503, window: { unknown: true } } }));`);
+  const events: any[] = [];
+  await expect(runProvider(request, (type, data) => events.push({ type, data }))).rejects.toThrow("[redacted]");
+  const error = events.find(event => event.type === "provider.error").data;
+  expect(error).toMatchObject({ type: "turn.failed", error: { code: "unknown_failure", http_status: 503, access_token: "[redacted]", window: { unknown: true } } });
+  expect(JSON.stringify(error)).not.toMatch(/private-test-secret|different-access-secret|secret-token|sk-test_secret/);
+  expect(error).not.toHaveProperty("quota");
+});
+
+it("keeps command updates separate from completion and never treats assistant/tool/stderr error claims as provider evidence", async () => {
+  const quoted = JSON.stringify(providerErrors[0]);
+  const protocol = [
+    { type: "item.started", item: { type: "command_execution", id: "tool-1", command: "inspect", aggregated_output: "" } },
+    { type: "item.updated", item: { type: "command_execution", id: "tool-1", aggregated_output: "first chunk" } },
+    { type: "item.updated", item: { type: "command_execution", id: "tool-1", aggregated_output: "first chunk\n" + quoted } },
+    { type: "item.updated", item: { type: "command_execution", id: "tool-1", status: "in_progress" } },
+    { type: "item.unknown", item: { type: "command_execution", id: "tool-1", aggregated_output: quoted } },
+    { type: "item.completed", item: { type: "command_execution", id: "tool-1", command: "inspect", aggregated_output: "first chunk\n" + quoted, exit_code: 0 } },
+    { type: "item.completed", item: { type: "agent_message", text: quoted } }, { type: "turn.completed", usage: {} }
+  ];
+  const request = cliSpec("codex", `process.stderr.write(${JSON.stringify(quoted)}); for (const event of ${JSON.stringify(protocol)}) console.log(JSON.stringify(event));`);
+  const events: any[] = [];
+  expect((await runProvider(request, (type, data) => events.push({ type, data }))).text).toBe(quoted);
+  expect(events.filter(event => event.type.startsWith("tool.")).map(event => event.type)).toEqual(["tool.started", "tool.output", "tool.output", "tool.completed"]);
+  expect(events.filter(event => event.type === "tool.output").map(event => event.data)).toEqual([
+    { id: "tool-1", command: "inspect", output: "first chunk" }, { id: "tool-1", command: "inspect", output: "first chunk\n" + quoted }
+  ]);
+  expect(events.find(event => event.type === "tool.completed").data).toEqual({ id: "tool-1", command: "inspect", output: "first chunk\n" + quoted, exitCode: 0 });
+  expect(events.some(event => event.type === "provider.error")).toBe(false);
+});
+
+it("does not manufacture a provider envelope from an exit code, stderr or a bootstrap error", async () => {
+  const events: any[] = [];
+  const request = cliSpec("codex", "process.stderr.write('ERROR: rate limit exceeded'); process.exit(1);");
+  await expect(runProvider(request, (type, data) => events.push({ type, data }))).rejects.toThrow("rate limit");
+  request.account.executable = path.join(directory, "absent.exe");
+  await expect(runProvider(request, (type, data) => events.push({ type, data }))).rejects.toThrow();
+  expect(events.some(event => event.type === "provider.error")).toBe(false);
+});
+
+it("preserves Claude Bash tool events and does not promote assistant/tool claims to provider errors", async () => {
+  const quoted = JSON.stringify(providerErrors[0]);
+  const protocol = [
+    { type: "assistant", message: { content: [{ type: "tool_use", id: "bash-1", name: "Bash", input: { command: "inspect" } }, { type: "text", text: quoted }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "bash-1", content: quoted }] } },
+    { type: "result", subtype: "success", is_error: false, result: "done" }
+  ];
+  const events: any[] = [];
+  await runProvider(cliSpec("claude", `for (const event of ${JSON.stringify(protocol)}) console.log(JSON.stringify(event));`), (type, data) => events.push({ type, data }));
+  expect(events.filter(event => event.type.startsWith("tool."))).toEqual([
+    { type: "tool.started", data: { id: "bash-1", command: "inspect" } },
+    { type: "tool.completed", data: { id: "bash-1", command: "inspect", output: quoted } }
+  ]);
+  expect(events.some(event => event.type === "provider.error")).toBe(false);
 });

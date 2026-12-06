@@ -41,9 +41,14 @@ for (const backend of ["standard", "yopenconsole"] as const) {
       await until(() => {
         const state = agents!.get(first.id);
         if (["failed", "unknown"].includes(state.status)) throw new Error(JSON.stringify({ state, output: manager!.get(slot.id).outputTail }));
-        return Boolean(state.pid && fs.existsSync(path.join(directory, "fixture-calls.jsonl")));
+        return Boolean(state.pid && fs.existsSync(path.join(directory, "fixture-calls.jsonl")) && agents!.events(first.id).events.some(event => event.type === "session.bound"));
       });
       const pid = agents!.get(first.id).pid!; const consoleRunId = manager!.get(slot.id).runId;
+      const activityCount = agents!.events(first.id).events.filter(event => event.type === "provider.activity").length;
+      await manager!.write(slot.id, "MANUAL_TERMINAL_INPUT_NOT_PROVIDER_ACTIVITY\r");
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(agents!.events(first.id).events.filter(event => event.type === "provider.activity")).toHaveLength(activityCount);
+      expect(JSON.stringify(agents!.events(first.id))).not.toContain("MANUAL_TERMINAL_INPUT_NOT_PROVIDER_ACTIVITY");
       folders!.dispose(); manager!.dispose();
       await new Promise(resolve => setTimeout(resolve, 500)); expect(alive(pid)).toBe(true);
       await connect();
@@ -57,6 +62,18 @@ for (const backend of ["standard", "yopenconsole"] as const) {
       const calls = fs.readFileSync(path.join(directory, "fixture-calls.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
       expect(calls).toHaveLength(2); expect(calls[1].sessionId).toBe(calls[0].sessionId);
       expect(agents!.events(first.id).events.some(event => event.type === "turn.completed")).toBe(true);
+      await until(() => manager!.get(slot.id).status === "exited");
+      const telemetry = await agents!.start(slot.id, { model: "telemetry", input: "protocol events" }, "telemetry");
+      await until(() => agents!.get(telemetry.id).status === "completed");
+      const events = agents!.events(telemetry.id).events;
+      expect(events.filter(event => event.type === "provider.activity").map(event => event.data)).toEqual(expect.arrayContaining([{ channel: "stdout" }, { channel: "stderr" }]));
+      expect(events.filter(event => event.type.startsWith("tool.")).map(event => event.type)).toEqual(["tool.started", "tool.output", "tool.completed"]);
+      expect(events.find(event => event.type === "tool.output")?.data).toEqual({ id: "fixture-tool", command: "inspect", output: "partial output" });
+      expect(events.every(event => event.runId === telemetry.id && event.requestId === "telemetry")).toBe(true);
+      await until(() => manager!.get(slot.id).status === "exited");
+      const failure = await agents!.start(slot.id, { model: "telemetry-error", input: "provider evidence" }, "telemetry-error");
+      await until(() => agents!.get(failure.id).status === "failed");
+      expect(agents!.events(failure.id).events.find(event => event.type === "provider.error")?.data).toEqual({ type: "turn.failed", error: { code: "rate_limit_exceeded", http_status: 429, message: "fixture limit", window_minutes: 300, resets_at: 1800000000 } });
       await until(() => manager!.get(slot.id).status === "exited");
       const third = await agents!.start(slot.id, { model: "hang", input: "test shutdown" }, "third");
       await until(() => fs.existsSync(path.join(directory, "fixture-child.pid")));

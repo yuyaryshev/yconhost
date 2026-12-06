@@ -62,6 +62,29 @@ live under `agent-runs`. These are instance state, not project mywins/Markdown.
 The ordinary terminal stream is not the Garden event API; user keystrokes are
 not forwarded to the structured event channel.
 
+### CLI Event Provenance
+
+- `provider.activity`: data is `{channel:"stdout"|"stderr"}`. It comes only
+  from CLI child-process output chunks, including incomplete lines. The first
+  chunk emits immediately; subsequent chunks are throttled independently per
+  channel to at most one event per 250 ms. No text, user keystrokes or synthetic
+  idle heartbeat is emitted. Event `at` is the observation time for watchdogs.
+- `provider.error`: data is the ORIGINAL parsed CLI protocol envelope, passed
+  through the normal secret-redacting emit. Supported envelopes: `error`,
+  `turn.failed`, `item.completed` with `item.type=error`, and a failed Claude
+  `result`. Code/type/http_status/reset/window and other original fields remain
+  at their original paths. No wrapper or quota classification is added.
+  Assistant text, tool output, plain stderr and adapter/bootstrap exceptions
+  are NOT promoted to provider errors. `run.error`/`turn.failed` remain the
+  existing human-readable failure summary; use provider.error for provenance.
+- Codex `command_execution`: `item.started` -> `tool.started`, `item.updated`
+  with aggregated output -> `tool.output`, `item.completed` -> `tool.completed`.
+  Tool data retains `id`, `command`, `output`, and reported `exitCode`.
+  Intermediate `output` is a cumulative SNAPSHOT, not a delta to concatenate;
+  missing intermediate command is recovered from the matching start event.
+  Metadata-only updates do not complete a tool. Claude Bash tool events and
+  final aggregated outputs keep their existing format.
+
 ## External Panels
 
 `GET/POST/PUT/DELETE /api/consoles/:id/control` reads/acquires/updates/releases

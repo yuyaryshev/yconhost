@@ -22,9 +22,20 @@ if (model === "hang") {
 if (model === "slow") await new Promise(resolve => setTimeout(resolve, 2300));
 if (model === "slow-long") await new Promise(resolve => setTimeout(resolve, 15000));
 if (model === "error") { process.stderr.write("fixture provider failed\n"); process.exit(1); }
-const text = `fixture-result: ${input}`;
-if (claude) emit({ type: "result", subtype: "success", is_error: false, result: text, usage: { input_tokens: 1, output_tokens: 2 } });
-else {
-  emit({ type: "item.completed", item: { type: "agent_message", text } });
-  emit({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 2 } });
+if (model === "telemetry") {
+  process.stderr.write("fixture provider stderr activity\n");
+  emit({ type: "item.started", item: { type: "command_execution", id: "fixture-tool", command: "inspect", aggregated_output: "" } });
+  emit({ type: "item.updated", item: { type: "command_execution", id: "fixture-tool", aggregated_output: "partial output" } });
+  emit({ type: "item.completed", item: { type: "command_execution", id: "fixture-tool", aggregated_output: "partial output\ndone", exit_code: 0 } });
+}
+if (model === "telemetry-error") {
+  emit({ type: "turn.failed", error: { code: "rate_limit_exceeded", http_status: 429, message: "fixture limit", window_minutes: 300, resets_at: 1800000000 } });
+  process.exitCode = 1;
+} else {
+  const text = `fixture-result: ${input}`;
+  if (claude) emit({ type: "result", subtype: "success", is_error: false, result: text, usage: { input_tokens: 1, output_tokens: 2 } });
+  else {
+    emit({ type: "item.completed", item: { type: "agent_message", text } });
+    emit({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 2 } });
+  }
 }
