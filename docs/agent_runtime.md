@@ -173,3 +173,28 @@ Production 4011 has NOT been deployed or restarted. Its dist hashes and PM2
 PIDs (HTTP 54364, terminal host 23036) matched the before/after audit. Deployment
 is pending the owner's separate confirmation. Restart ONLY the HTTP service;
 do not restart/update the terminal host, restore PM2, or auto-start consoles.
+
+### Garden Event Follow-Up (2026-12-07)
+
+Added the CLI event provenance contract above. Full regression suite: 203 tests
+in 30 files passed; TypeScript passed. Windows tests on standard ConPTY and
+yopenconsole cover persisted activity, original provider envelopes, separate
+tool output/completion and the absence of activity events from manual terminal
+input. Protocol tests also cover redaction and rejection of assistant/tool/plain
+stderr quota claims as provider evidence.
+
+Updated only the isolated HTTP app on 4031 after checking that no LLM worker
+was active. Its running shell kept PID 67284; neither terminal host was
+restarted. Compiled-worker smoke tests verified stdout/stderr activity, tool
+lifecycle and the original error envelope through both HTTP and MCP. The test
+slot was removed afterward. Results: `data/agent-runtime-verification/
+followup-suite.json` and `followup-smoke.json`.
+
+Production dist hashes still match the initial audit. Its OLD HTTP process
+independently crashed at 00:19:49 MSK with EPERM while renaming a temporary
+console-store file to `data/consoles.json` (jsonStore/ConsoleStore timer); PM2
+automatically restarted it as PID 40272. This preceded the staging update at
+00:33:24. No production restart/deployment command was issued in this follow-up;
+the production terminal host remains PID 23036. This pre-existing persistence
+failure was diagnosed read-only, not changed or deployed as part of the event
+contract work.
