@@ -17,6 +17,7 @@ export class ConsoleStore {
 
   save(records: ConsoleRecord[]): void {
     const definitions: ConsoleDefinition[] = records.filter((record) => !record.readonly).map((record) => ({
+      runtimeAgent: record.runtimeAgent,
       folderId: record.folderId,
       sourceKey: record.sourceKey,
       sourceValues: record.sourceValues,

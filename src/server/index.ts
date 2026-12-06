@@ -28,6 +28,7 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     folders.dispose();
+    app.locals.control.dispose();
     manager.dispose();
     for (const client of wss.clients) client.terminate();
     wss.close();

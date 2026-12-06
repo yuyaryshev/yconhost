@@ -1,0 +1,66 @@
+export const providerIds = ["codex", "chatgpt", "claude", "ollama", "jev"] as const;
+export type ProviderId = typeof providerIds[number];
+export interface ModelSelection { provider: ProviderId; account: string; model: string; reasoningEffort?: string }
+export interface AgentAccount {
+  id: string;
+  provider: ProviderId;
+  home?: string;
+  credentialFile?: string;
+  endpoint?: string;
+  executable?: string;
+  args?: string[];
+}
+export interface AgentConfiguration {
+  defaults: Record<ProviderId, { model: string; account: string; reasoningEffort?: string }>;
+  principal: ModelSelection;
+  accounts: AgentAccount[];
+}
+export interface AgentLaunch {
+  provider?: ProviderId;
+  account?: string;
+  model?: string;
+  reasoningEffort?: string;
+  sessionRef?: string;
+  input: string | Record<string, unknown>;
+  alias?: string;
+}
+export interface AgentEvent { sequence: number; at: string; type: string; data: unknown; requestId: string; runId: string }
+export interface AgentRun {
+  id: string;
+  consoleId: string;
+  consoleRunId?: string;
+  requestId: string;
+  selection: ModelSelection;
+  sessionRef: string;
+  status: "starting" | "running" | "completed" | "failed" | "stopped" | "unknown";
+  startedAt: string;
+  finishedAt?: string;
+  result?: string;
+  error?: string;
+  usage?: Record<string, unknown>;
+}
+export interface PanelAction { id: string; label: string; dialog?: { title: string; text?: string; required?: boolean } }
+export interface ControlPanel { text: string; actions: PanelAction[] }
+export interface ControlBinding {
+  id: string;
+  consoleId: string;
+  runId: string;
+  serviceId: string;
+  panel?: ControlPanel;
+  revision: number;
+  expiresAt?: string;
+}
+export interface ControlActionRequest {
+  id: string;
+  requestId: string;
+  consoleId: string;
+  runId: string;
+  controlId: string;
+  serviceId: string;
+  actionId: string;
+  text?: string;
+  createdAt: string;
+  expiresAt: string;
+  status: "pending" | "accepted" | "completed" | "rejected";
+  message?: string;
+}

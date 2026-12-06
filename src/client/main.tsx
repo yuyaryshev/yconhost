@@ -16,8 +16,10 @@ import { readableForeground } from "../shared/colors.js";
 import type { NativeWindowState, ProjectSummary } from "../server/types.js";
 import type { FolderCapabilities } from "../server/folderTypes.js";
 import { FolderEntryDialog, FolderSettingsDialog, requestJson } from "./FolderDialogs.js";
+import { AgentConsoleControls, AgentCreateDialog, ExternalControlPanel, RuntimeSettingsDialog } from "./RuntimePanels.js";
 
 type ConsoleRecord = {
+  runtimeAgent?: boolean;
   id: string;
   name: string;
   project: string;
@@ -125,6 +127,8 @@ function App() {
   const advancedDialog = useDialogStore();
   const folderDialog = useDialogStore();
   const preferencesDialog = useDialogStore();
+  const runtimeDialog = useDialogStore();
+  const [runtimeDialogTarget, setRuntimeDialogTarget] = useState<{ mode: "create" | "settings"; version: number }>();
   const entryDialog = useDialogStore();
   const folderSettingsDialog = useDialogStore();
   const [entryTarget, setEntryTarget] = useState<{ project: string; id?: string; operation?: "create" | "new"; version: number }>();
@@ -453,6 +457,8 @@ function App() {
                     Create...
                   </button>
                   <button onClick={() => { setMenuOpen(false); openFolderSettings(); }}>New folder...</button>
+                  <button onClick={() => { setMenuOpen(false); setRuntimeDialogTarget({ mode: "create", version: Date.now() }); runtimeDialog.show(); }}>New LLM console...</button>
+                  <button onClick={() => { setMenuOpen(false); setRuntimeDialogTarget({ mode: "settings", version: Date.now() }); runtimeDialog.show(); }}>LLM runtime settings</button>
                   <button
                     onClick={() => {
                       setMenuOpen(false);
@@ -613,6 +619,8 @@ function App() {
         }
       }} /> : null}
       {folderSettingsTarget ? <FolderSettingsDialog key={folderSettingsTarget.version} dialog={folderSettingsDialog} project={folderSettingsTarget.project} onSaved={refresh} /> : null}
+      {runtimeDialogTarget?.mode === "create" ? <AgentCreateDialog key={runtimeDialogTarget.version} dialog={runtimeDialog} onCreated={async id => { await refresh(); setSelectedId(id); setCollapsedProjects(new Set()); }} /> : null}
+      {runtimeDialogTarget?.mode === "settings" ? <RuntimeSettingsDialog key={runtimeDialogTarget.version} dialog={runtimeDialog} /> : null}
     </main>
   );
 }
@@ -1116,7 +1124,7 @@ function TerminalPane({
     terminalRef.current = terminal;
 
     const sendInput = (data: string) => {
-      if (isReadonly || isWindowsTerminalReply(consoleRecord.shell, data)) return;
+      if (isReadonly || consoleRecord.runtimeAgent || isWindowsTerminalReply(consoleRecord.shell, data)) return;
       if (socketRef.current?.readyState === WebSocket.OPEN) {
         socketRef.current.send(JSON.stringify({ type: "input", consoleId: consoleRecord.id, data }));
       } else {
@@ -1148,7 +1156,7 @@ function TerminalPane({
           terminal.reset(); terminal.resize(message.cols, message.rows);
           terminal.write(message.output, () => {
             if (disposed || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) return;
-            terminal.options.disableStdin = isReadonly;
+            terminal.options.disableStdin = isReadonly || consoleRecord.runtimeAgent === true;
             setScreenReady(true); setNativeError(""); sendResize();
             window.setTimeout(() => scrollToTerminal("auto"), 0);
           });
@@ -1346,7 +1354,7 @@ function TerminalPane({
               {consoleRecord.gatherErrorsOverride !== undefined ? <button className="gather-errors-reset" title="Use project default" aria-label="Use project default for Gather errors" disabled={gatherBusy} onClick={() => void changeGatherErrors(null)}>&#8634;</button> : null}
               <button onClick={() => void markCardsRead()}>Mark read</button>
               <button onClick={() => post("signal", { signal: "ctrl+c" })}>Ctrl+C</button>
-              <button onClick={() => post(canRestart ? "restart" : "start")}>{canRestart ? "Restart" : "Start"}</button>
+              {!consoleRecord.runtimeAgent ? <button onClick={() => post(canRestart ? "restart" : "start")}>{canRestart ? "Restart" : "Start"}</button> : null}
               {consoleRecord.nativeCli && canRestart ? <button disabled={nativeBusy} onClick={() => void toggleNative()}>{consoleRecord.nativeCli.visible ? "Скрыть native cli" : "Показать native cli"}</button> : null}
               {consoleRecord.project === "Default" || canRestart ? <button onClick={onClose}>{consoleRecord.project === "Default" && !canRestart ? "Delete" : "Close"}</button> : null}
               <ConsoleActionsMenu key={consoleRecord.id} consoleRecord={consoleRecord} onEditConfig={onEditConfig} onDelete={onDeleteConfig} />
@@ -1356,6 +1364,8 @@ function TerminalPane({
         {gatherError ? <div role="alert">{gatherError}</div> : null}
       </div>, toolbarHost) : null}
       {nativeError ? <div role="alert">{nativeError}</div> : null}
+      {!isReadonly ? <ExternalControlPanel key={`control-${consoleRecord.id}`} consoleId={consoleRecord.id} /> : null}
+      {consoleRecord.runtimeAgent ? <AgentConsoleControls key={`agent-${consoleRecord.id}`} consoleId={consoleRecord.id} onChanged={onChanged} /> : null}
       <PinnedText key={consoleRecord.id} consoleId={consoleRecord.id} cwd={consoleRecord.cwd} text={consoleRecord.pinned_text} variables={consoleRecord.pinnedVariables} />
       {!cardsCollapsed ? <CardsPanel cards={filteredCards} /> : null}
       <div className="terminal-stage" ref={stageRef}>

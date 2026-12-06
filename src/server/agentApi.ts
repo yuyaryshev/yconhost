@@ -1,0 +1,59 @@
+import type express from "express";
+import type { ConsoleManager } from "./consoleManager.js";
+import type { FolderService } from "./folderService.js";
+import { AgentRuntime } from "./agentRuntime.js";
+import { ExternalControl } from "./externalControl.js";
+
+export interface RuntimeTool { name: string; description: string; properties: object; required?: string[]; run: (args: any) => unknown }
+
+export function installAgentApi(app: express.Express, manager: ConsoleManager, folders: FolderService) {
+  const agents = new AgentRuntime(manager, folders);
+  const control = new ExternalControl(manager);
+  app.locals.agents = agents; app.locals.control = control;
+  const route = (handler: (req: express.Request) => unknown): express.RequestHandler => async (req, res) => {
+    try { res.json(await handler(req)); }
+    catch (error) { const message = error instanceof Error ? error.message : "Runtime request failed"; res.status(message.includes("not found") ? 404 : 400).json({ error: message }); }
+  };
+  const id = (req: express.Request) => String(req.params.id);
+  app.get("/api/runtime/catalog", route(() => agents.catalog.list()));
+  app.put("/api/runtime/configuration", route(req => agents.catalog.save(req.body)));
+  app.post("/api/runtime/consoles", route(req => agents.create(req.body)));
+  app.get("/api/runtime/consoles/:id", route(req => ({ console: agents.console(id(req)), startedAt: control.startedAt })));
+  app.post("/api/runtime/consoles/:id/runs", route(req => agents.start(id(req), req.body.launch, req.body.requestId)));
+  app.get("/api/runtime/runs", route(req => ({ runs: agents.list(req.query.consoleId?.toString()) })));
+  app.get("/api/runtime/runs/:id", route(req => agents.get(id(req))));
+  app.get("/api/runtime/runs/:id/events", route(req => agents.events(id(req), Number(req.query.after ?? 0))));
+  app.post("/api/runtime/runs/:id/input", route(req => agents.input(id(req), req.body.input, req.body.requestId)));
+  app.post("/api/runtime/runs/:id/stop", route(req => agents.stop(id(req), req.body.requestId)));
+  app.get("/api/runtime/sessions", route(() => ({ sessions: agents.sessions() })));
+  app.post("/api/runtime/sessions", route(req => agents.importSession(req.body.selection, req.body.nativeSessionId)));
+  app.get("/api/runtime/operations/:id", route(req => agents.operation(id(req))));
+  app.get("/api/consoles/:id/control", route(req => control.get(id(req))));
+  app.post("/api/consoles/:id/control", route(req => control.acquire(id(req), req.body.runId, req.body.serviceId, req.body.panel)));
+  app.put("/api/consoles/:id/control", route(req => control.update(id(req), req.body.runId, req.body.controlId, req.body.panel)));
+  app.delete("/api/consoles/:id/control", route(req => { control.release(id(req), req.body.runId, req.body.controlId); return { ok: true }; }));
+  app.post("/api/consoles/:id/control/actions", route(req => control.submit(id(req), req.body)));
+  app.get("/api/runtime/control/events", route(req => ({ events: control.events(String(req.query.serviceId ?? "")), startedAt: control.startedAt })));
+  app.post("/api/runtime/control/actions/:id", route(req => control.result(id(req), req.body.serviceId, req.body.status, req.body.message)));
+  const string = { type: "string" }, boolean = { type: "boolean" }, object = { type: "object" };
+  const target = { consoleId: string, runId: string };
+  const tools: RuntimeTool[] = [
+    { name: "runtime_catalog", description: "Read provider capabilities, configured models/accounts, category defaults and principal default. No inference or credentials returned.", properties: {}, run: () => agents.catalog.list() },
+    { name: "runtime_configure", description: "Save model/account settings for future runs. Use credential file paths, never inline secrets. Does not change running consoles.", properties: { configuration: object }, required: ["configuration"], run: a => agents.catalog.save(a.configuration) },
+    { name: "runtime_create_console", description: "Register an idle LLM console. persistent must be explicit; Garden uses true. externalKey restores the same slot. Does not modify mywins or scripted sources.", properties: { requestId: string, name: string, cwd: string, persistent: boolean, project: string, externalKey: string }, required: ["requestId", "name", "cwd", "persistent"], run: a => agents.create(a) },
+    { name: "runtime_start", description: "Start one LLM turn under the durable terminal host. launch={provider?,account?,model?,reasoningEffort?,sessionRef?,input}. Omitted selection uses category/principal defaults. Exact resume only; no concurrent session writer. Retry only with the same requestId.", properties: { consoleId: string, requestId: string, launch: object }, required: ["consoleId", "requestId", "launch"], run: a => agents.start(a.consoleId, a.launch, a.requestId) },
+    { name: "runtime_get", description: "Read an LLM run's state, final result and actual selection/capabilities. Does not report user keystrokes or restart a process.", properties: { runId: string }, required: ["runId"], run: a => agents.get(a.runId) },
+    { name: "runtime_events", description: "Read structured LLM events after a numeric cursor. No raw terminal/user-input stream; does not depend on an open browser.", properties: { runId: string, after: { type: "integer", minimum: 0 } }, required: ["runId"], run: a => agents.events(a.runId, a.after ?? 0) },
+    { name: "runtime_operation", description: "Reconcile the outcome of a previous requestId instead of blindly starting or sending it again.", properties: { requestId: string }, required: ["requestId"], run: a => agents.operation(a.requestId) },
+    { name: "runtime_sessions", description: "List provider/account session references and exact native IDs where supported. No credentials or invented remote HTTP sessions.", properties: {}, run: () => ({ sessions: agents.sessions() }) },
+    { name: "runtime_import_session", description: "Register a reference to an exact existing native CLI session in the selected profile, without inference or a new process. Provider validates existence when resuming. HTTP providers do not support native session import.", properties: { selection: object, nativeSessionId: string }, required: ["selection", "nativeSessionId"], run: a => agents.importSession(a.selection, a.nativeSessionId) },
+    { name: "runtime_input", description: "Submit the next input to a finished single-shot run, resuming the exact CLI session where supported. Active single-shot runs reject live input explicitly. Does not create Garden CHAT or task state.", properties: { runId: string, input: { type: ["string", "object"] }, requestId: string }, required: ["runId", "input", "requestId"], run: a => agents.input(a.runId, a.input, a.requestId) },
+    { name: "runtime_stop", description: "Explicit technical stop of the specified LLM execution. Not a Garden pause/cancel; those actions only go back to Garden. Does not affect a newer run.", properties: { runId: string, requestId: string }, required: ["runId", "requestId"], run: a => agents.stop(a.runId, a.requestId) },
+    { name: "console_control_acquire", description: "Attach one external service to an existing console run, optionally publishing an orange panel {text,actions:[{id,label,dialog?:{title,text?,required?}}]}. MCP and user input remain available. No roles or Garden-specific actions.", properties: { ...target, serviceId: string, panel: object }, required: ["consoleId", "runId", "serviceId"], run: a => control.acquire(a.consoleId, a.runId, a.serviceId, a.panel) },
+    { name: "console_control_update", description: "Replace panel content, or omit panel to renew its 60-second TTL. Never stops a console or changes tasks.", properties: { ...target, controlId: string, panel: object }, required: ["consoleId", "runId", "controlId"], run: a => control.update(a.consoleId, a.runId, a.controlId, a.panel) },
+    { name: "console_control_release", description: "Detach this external service. Does not stop the process or implement Garden unload.", properties: { ...target, controlId: string }, required: ["consoleId", "runId", "controlId"], run: a => { control.release(a.consoleId, a.runId, a.controlId); return { ok: true }; } },
+    { name: "console_control_events", description: "Poll pending button/dialog events for serviceId. Acknowledge with console_control_result. Events expire 3 minutes after clicking, including undelivered events; repeats retain the same ID.", properties: { serviceId: string }, required: ["serviceId"], run: a => ({ events: control.events(a.serviceId), startedAt: control.startedAt }) },
+    { name: "console_control_result", description: "Acknowledge a button/dialog event with accepted/completed/rejected and optional message. accepted is not completed. Does not change a run or task; late results do not resurrect expired events.", properties: { actionId: string, serviceId: string, status: { type: "string", enum: ["accepted", "completed", "rejected"] }, message: string }, required: ["actionId", "serviceId", "status"], run: a => control.result(a.actionId, a.serviceId, a.status, a.message) }
+  ];
+  return { agents, control, tools };
+}

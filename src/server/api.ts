@@ -7,12 +7,14 @@ import { FolderService } from "./folderService.js";
 import { saveSettings } from "./settings.js";
 import { pinnedActions, pinnedActionRevision } from "../shared/pinnedActions.js";
 import { launchPinnedAction } from "./pinnedActions.js";
+import { installAgentApi } from "./agentApi.js";
 
 export function createApp(manager: ConsoleManager, options: { folders?: FolderService; launchPinnedAction?: typeof launchPinnedAction } = {}): express.Express {
   const app = express();
   const folders = options.folders ?? new FolderService(manager);
   app.locals.folders = folders;
   app.use(express.json({ limit: "1mb" }));
+  const runtime = installAgentApi(app, manager, folders);
   const manualConsole = async (body: any, register = false) => {
     if (body.pinned_text !== undefined && (typeof body.pinned_text !== "string" || body.pinned_text.length > 65536)) throw new Error("pinned_text must be a string of at most 64 KiB");
     await folders.ensureManual(body.project ?? "Default");
@@ -80,7 +82,7 @@ export function createApp(manager: ConsoleManager, options: { folders?: FolderSe
     if (typeof req.body.visible !== "boolean") throw new Error("visible must be a boolean");
     return manager.nativeWindow(param(req, "id"), req.body.visible);
   })));
-  app.delete("/api/consoles/:id", route(respond((req) => { manager.kill(param(req, "id")); return { ok: true }; })));
+  app.delete("/api/consoles/:id", route(respond((req) => { runtime.agents.close(param(req, "id")); manager.kill(param(req, "id")); return { ok: true }; })));
   app.post("/api/projects/:project/restart", route(respond((req) => manager.restartProject(param(req, "project")))));
   app.post("/api/projects/:project/restart-except-no-run", route(respond((req) => manager.restartProjectExceptNoRun(param(req, "project")))));
   app.post("/api/projects/:project/stop", route(respond((req) => { manager.stopProject(param(req, "project")); return { ok: true }; })));
@@ -102,6 +104,7 @@ export function createApp(manager: ConsoleManager, options: { folders?: FolderSe
   const configProperties = { name: string, type: { type: "string", enum: ["manual", "my_wins", "scripted"] }, scriptPath: string, projectPath: string, intervalSeconds: { type: "number", minimum: 0, maximum: 86400 }, gatherErrors: boolean, closeRemoves: boolean, confirmed: boolean };
   const consoleProperties = { name: string, project: { ...string, default: "AGENTS_TEMP", description: "Preferred for one-off agent requests." }, cwd: string, command: string, pinned_text: { ...string, maxLength: 65536, description: "Pinned plain text above the terminal; {{work_dir}} expands to cwd. Windows paths copy on click." }, shell: string, args: { type: "array", items: string }, noRun: boolean, persistent: boolean, ansiParserEnabled: boolean };
   const descriptors: Array<{ name: string; description: string; properties: object; required?: string[]; run: (args: any) => unknown }> = [
+    ...runtime.tools,
     { name: "list_consoles", description: "List cached console slots without starting or rereading sources.", properties: { project: string }, run: (a) => manager.list(a.project) },
     { name: "list_projects", description: "List folders, including empty folders, types, capabilities and source errors.", properties: {}, run: () => manager.listProjects() },
     { name: "create_project", description: "Create a folder. manual does not require or write mywins.json. scripted requires a unique absolute local JS path exporting list(context). No processes are started.", properties: configProperties, required: ["name"], run: addProject },
@@ -120,7 +123,7 @@ export function createApp(manager: ConsoleManager, options: { folders?: FolderSe
     { name: "run_console_command", description: "Run a command line in an existing running console, wait for its completion marker and return captured output and exitCode. timeoutMs defaults to 30000.", properties: { id: string, command: string, timeoutMs: { type: "number" } }, required: ["id", "command"], run: (a) => manager.runCommand(a.id, a.command, { wait: true, timeoutMs: a.timeoutMs }) },
     { name: "create_console", description: "Create and start a temporary console. Defaults to AGENTS_TEMP, preferred for one-off agent requests. persistent=true retains it; source-controlled folders reject this.", properties: consoleProperties, run: (a) => manualConsole({ ...a, project: a.project ?? "AGENTS_TEMP", persistent: a.persistent === true }) },
     { name: "register_console", description: "Register an idle temporary slot. Defaults to AGENTS_TEMP, preferred for one-off agent requests. start=true launches; persistent=true retains it. Source-controlled folders reject this.", properties: { ...consoleProperties, start: boolean }, run: (a) => manualConsole({ ...a, project: a.project ?? "AGENTS_TEMP", persistent: a.persistent === true }, true) },
-    { name: "close_console", description: "Close a console process, not its source entry. Folder policy decides whether its slot remains; external consoles are readonly.", properties: { id: string }, required: ["id"], run: (a) => { manager.kill(a.id); return "ok"; } },
+    { name: "close_console", description: "Close a console process, not its source entry. Folder policy decides whether its slot remains; external consoles are readonly.", properties: { id: string }, required: ["id"], run: (a) => { runtime.agents.close(a.id); manager.kill(a.id); return "ok"; } },
     { name: "restart_console", description: "Restart an owned console with its latest launch definition.", properties: { id: string }, required: ["id"], run: (a) => manager.restart(a.id) },
     { name: "start_console", description: "Start an idle owned console.", properties: { id: string }, required: ["id"], run: (a) => manager.start(a.id) },
     { name: "stop_console", description: "Stop an owned console, retaining its slot.", properties: { id: string }, required: ["id"], run: (a) => { manager.stop(a.id); return "ok"; } },

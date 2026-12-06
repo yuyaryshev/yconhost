@@ -313,6 +313,13 @@ export class ConsoleManager {
     this.persist();
   }
 
+  configureLaunch(id: string, shell: string, args: string[], displayCommand: string): void {
+    const item = this.requireConsole(id, true);
+    if (item.session) throw new Error("Console is running");
+    Object.assign(item.record, { shell, args, command: displayCommand, pendingRestart: false });
+    this.persist();
+  }
+
   updateManual(id: string, values: Record<string, string>): ConsoleRecord {
     const item = this.requireConsole(id, true);
     if (item.record.sourceKey !== undefined) throw new Error("Console is controlled by its source");
@@ -335,6 +342,7 @@ export class ConsoleManager {
     const args = request.args ?? (request.command ? commandArgs(shell, request.command) : []);
     const now = new Date().toISOString();
     const record: ConsoleRecord = {
+      runtimeAgent: request.runtimeAgent,
       id,
       folderId: request.folderId,
       sourceKey: request.sourceKey,
@@ -423,7 +431,7 @@ export class ConsoleManager {
 
   private bindSession(item: ManagedConsole, session: TerminalSession): void {
     item.session = session;
-    item.record.runId = session.position?.runId;
+    item.record.runId = session.position?.runId ?? crypto.randomUUID();
     if (this.terminalFactory.ownsLogs) item.record.runtimeConnected = this.runtimeAvailable();
     const current = () => this.consoles.get(item.record.id) === item && item.session === session;
     session.onData(chunk => { if (current()) this.capture(item, chunk); });
@@ -703,6 +711,7 @@ export class ConsoleManager {
 
   restart(id: string): ConsoleRecord {
     const old = this.requireConsole(id, true);
+    if (old.record.runtimeAgent) throw new Error("Use runtime_start/runtime_input to start a new LLM turn");
     this.touchAccess(old);
     const request = this.requestFromRecord(old.record, true);
     old.session?.kill();
@@ -711,8 +720,9 @@ export class ConsoleManager {
     return this.createManaged(request, true);
   }
 
-  start(id: string): ConsoleRecord {
+  start(id: string, agentLaunch = false): ConsoleRecord {
     const old = this.requireConsole(id, true);
+    if (old.record.runtimeAgent && !agentLaunch) throw new Error("Use runtime_start/runtime_input to start a new LLM turn");
     this.touchAccess(old);
     if (old.session) return old.record;
     const request = this.requestFromRecord(old.record, true);
@@ -930,6 +940,7 @@ export class ConsoleManager {
 
   private requestFromRecord(record: ConsoleRecord, preserveId = false): ConsoleCreateRequest {
     return {
+      runtimeAgent: record.runtimeAgent,
       id: preserveId ? record.id : undefined,
       folderId: record.folderId,
       sourceKey: record.sourceKey,
