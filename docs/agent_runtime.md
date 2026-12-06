@@ -54,6 +54,15 @@ files; no source configuration or credentials are copied from Garden.
 - `GET /api/runtime/consoles/:id`, `/runs`, `/runs/:id`, `/runs/:id/events?after=N`.
 - `POST /api/runtime/runs/:id/input` or `/stop`; `GET /operations/:requestId`.
 - `GET/POST /api/runtime/sessions`; import references an exact CLI session.
+- `POST /api/runtime/sessions/:sessionRef/rename` with `{name}`; MCP tool
+  `runtime_rename_session({sessionRef,name})`. Name is one nonempty line up to
+  200 characters. Returns `renamed`, `supported`, `message` and the exact
+  sessionRef/provider/account/home/nativeSessionId/name. Codex uses native
+  metadata RPC read/name-set/read without inference or session creation.
+  Already-named sessions return supported=true, renamed=false. Unknown native
+  identity, unavailable original profile, failed RPC or failed readback never
+  return renamed=true. Claude/HTTP return supported=false; Claude launch alias
+  remains supported separately. No console is restarted or source file edited.
 - MCP exposes corresponding `runtime_*` tools and preserves existing names.
 
 Run events/results are written by the worker independently of HTTP/viewers.

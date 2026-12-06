@@ -28,6 +28,17 @@ export interface AgentLaunch {
   mcpConfigFile?: string;
 }
 export interface AgentEvent { sequence: number; at: string; type: string; data: unknown; requestId: string; runId: string }
+export interface SessionRenameResult {
+  sessionRef: string;
+  provider: ProviderId;
+  account: string;
+  home?: string;
+  nativeSessionId?: string;
+  name: string;
+  renamed: boolean;
+  supported: boolean;
+  message: string;
+}
 export interface AgentRun {
   id: string;
   consoleId: string;

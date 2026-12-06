@@ -24,7 +24,7 @@ export function agentDefaults(): AgentConfiguration {
 }
 
 export function providerCapabilities(provider: ProviderId) {
-  return { messageInput: true, inputWhileRunning: false, resumeSession: provider === "codex" || provider === "claude", structuredEvents: true,
+  return { messageInput: true, inputWhileRunning: false, resumeSession: provider === "codex" || provider === "claude", renameSession: provider === "codex", structuredEvents: true,
     toolEvents: provider === "codex" || provider === "claude", nativeSession: provider === "codex" || provider === "claude", structuredInput: provider === "jev" };
 }
 

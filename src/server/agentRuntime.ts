@@ -4,11 +4,13 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import type { AgentEvent, AgentLaunch, AgentRun, ModelSelection } from "../shared/agentRuntime.js";
+import type { AgentEvent, AgentLaunch, AgentRun, ModelSelection, SessionRenameResult } from "../shared/agentRuntime.js";
 import type { ConsoleManager } from "./consoleManager.js";
 import type { FolderService } from "./folderService.js";
 import { AgentCatalog, providerCapabilities } from "./agentCatalog.js";
 import { readAgentJson, runtimeId, writeAgentJson } from "./agentFiles.js";
+import { renameCodexSession } from "./folders/codexSession.mjs";
+import { agentAccountEnvironment, redactAgentText } from "./agentProviders.js";
 
 interface AgentSlot { consoleId: string; externalKey?: string; lastLaunch?: AgentLaunch; closedAt?: string }
 interface AgentSession { id: string; selection: ModelSelection; home?: string; nativeSessionId?: string; runIds: string[] }
@@ -171,6 +173,25 @@ export class AgentRuntime {
     return { events, cursor: events.at(-1)?.sequence ?? after };
   }
   sessions() { for (const session of this.registry.sessions) this.refreshSession(session); return structuredClone(this.registry.sessions); }
+  renameSession(id: string, name: string): Promise<SessionRenameResult> {
+    return this.serial(async () => {
+      if (typeof name !== "string" || !name.trim() || name.trim().length > 200 || /[\0\r\n]/.test(name)) throw new Error("name must be a nonempty single line up to 200 characters");
+      const session = this.registry.sessions.find(item => item.id === id);
+      if (!session) throw new Error("Session not found");
+      this.refreshSession(session);
+      const result: SessionRenameResult = { sessionRef: session.id, provider: session.selection.provider, account: session.selection.account, home: session.home, nativeSessionId: session.nativeSessionId, name: name.trim(), renamed: false, supported: session.selection.provider === "codex", message: "" };
+      if (!result.supported) return { ...result, message: result.provider === "claude" ? "Native Claude rename is not supported; set alias on a CLI launch instead." : "This provider has no native session rename." };
+      if (!session.nativeSessionId) return { ...result, message: "Native session identity is not known; nothing was renamed." };
+      const account = this.catalog.get().accounts.find(item => item.provider === session.selection.provider && item.id === session.selection.account);
+      if (!account || !session.home || account.home !== session.home) return { ...result, message: "The exact original account/home is unavailable or changed; nothing was renamed." };
+      try {
+        const renamed = await renameCodexSession({ cwd: session.home, sessionId: session.nativeSessionId, name: result.name, env: agentAccountEnvironment(account), executable: account.executable, args: account.args });
+        return { ...result, ...renamed };
+      } catch (error) {
+        return { ...result, supported: (error as { code?: number }).code !== -32601, message: redactAgentText(error instanceof Error ? error.message : String(error)) };
+      }
+    });
+  }
   importSession(launch: AgentLaunch, nativeSessionId: string): AgentSession {
     runtimeId(nativeSessionId, "nativeSessionId");
     const { selection, account } = this.catalog.resolve(launch);
