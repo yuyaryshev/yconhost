@@ -178,9 +178,11 @@ paid inference or real credential refresh. Real-account compatibility should
 also be smoke-tested during each consumer's integration. In particular HTTP
 adapters intentionally do not claim live steering, tools or remote CLI resume.
 
-Production 4011 has NOT been deployed or restarted. Its dist hashes and PM2
+At initial pre-deployment verification, production 4011 had not been deployed
+or restarted. Its dist hashes and PM2
 PIDs (HTTP 54364, terminal host 23036) matched the before/after audit. Deployment
-is pending the owner's separate confirmation. Restart ONLY the HTTP service;
+was pending the owner's separate confirmation (now granted; see deployment below).
+Restart ONLY the HTTP service;
 do not restart/update the terminal host, restore PM2, or auto-start consoles.
 
 ### Garden Event Follow-Up (2026-12-07)
@@ -232,3 +234,35 @@ LLM worker was active at update; the existing shell retained PID 67284 and its
 runId. Neither terminal host was restarted. Production dist hashes and PIDs
 40272/23036 matched the before/after audit. Artifacts: `rename-suite.json`,
 `rename-native.json`, `rename-staging.json` under the verification directory.
+
+## Production Deployment (2026-12-07)
+
+The owner authorized production deployment. Released source revision
+`4c20bffaea4b049145aeaab602c960918961b636` at approximately 09:09 MSK on 4011.
+Built into a separate release directory, backed up the old dist/configuration,
+and copied only HTTP-owned modules plus client assets. Terminal-host, native
+worker, terminal transport/protocol files and settings.json5 were not changed.
+Only the existing PM2 `yconhost` HTTP app was restarted: PID 40272 -> 28664.
+Production terminal host stayed PID 23036. No PM2 recovery/startup/save operation
+was performed; PM2 composition and the independent 4031 test instance stayed as-is.
+
+All 27 previously running owned consoles retained their PID and runId. Health
+reports both HTTP and terminal host available. Runtime catalog exposes five
+providers; MCP tools/list exposes runtime, native session rename, generic panel
+and legacy shell tools. The rename route was checked with a nonexistent ID,
+without renaming a user's session or invoking a model. A separate temporary
+AGENTS_TEMP native shell completed an echo command through MCP with exitCode 0;
+its slot and process were removed afterward. No LLM inference was run.
+
+Playwright on production loaded the new burger actions and LLM runtime settings
+dialog without console errors. The dialog was closed without saving any settings;
+the user's existing browser/app windows were not reloaded or controlled. Existing
+hashed assets were retained so already-open pages can continue until refreshed.
+Screenshot: `output/playwright/production-agent-runtime-settings.png`.
+
+Backup and deployment audit:
+`data/deploy-backups/agent-runtime-2026-12-07T06-09-25-668Z` contains the previous
+dist, selected configuration snapshots, before/after console inventories, release
+manifest, result.json and smoke.json. Rollback uses this old HTTP code/client only,
+not terminal host or saved console state. Never restore old console state over
+live processes. Future builds must still avoid restarting the terminal host.
