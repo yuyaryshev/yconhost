@@ -277,3 +277,32 @@ dist, selected configuration snapshots, before/after console inventories, releas
 manifest, result.json and smoke.json. Rollback uses this old HTTP code/client only,
 not terminal host or saved console state. Never restore old console state over
 live processes. Future builds must still avoid restarting the terminal host.
+
+### Nonfatal CLI Diagnostics Follow-Up (2026-12-07)
+
+Garden production acceptance run `3a8c762f-44d8-4117-a24f-c5e01b6b6449`
+failed incorrectly after Codex emitted configuration-warning error items and
+then its successful final. Codex's JSONL implementation maps ConfigWarning and
+DeprecationNotice to error items while remaining Running. The native session
+journal contains task_complete at 06:24:48 UTC. The old adapter did not retain
+the child's exit code or native completion marker; its run.exited=1 is only the
+wrapper failure, not proof of a native CLI failure. No user setting or historical
+run/task was changed to hide the issue.
+
+The adapter now separates diagnostic items from terminal failures and records
+provider.exited as described above. 222 tests in 31 files and TypeScript passed.
+Regressions cover warnings before/after completion, arbitrary diagnostic text,
+redaction, missing/empty final, missing completion, nonzero exit, and terminal
+Codex/Claude errors that remain failures despite a later successful final.
+Windows ConPTY and yopenconsole tests verify the persisted worker outcome and
+distinct CLI/wrapper exit codes alongside existing resume/HTTP-reconnect tests.
+
+Only test HTTP 4031 was updated, with no active runtime workers. Its existing
+shell retained PID 67284 and runId. Compiled-worker HTTP/MCP smoke checks passed:
+warning + final/completion + exit 0 -> completed; same output + exit 7 -> failed;
+real turn.failed + exit 1 -> failed. Original provider.error and provider.exited
+are available through both interfaces. The temporary smoke console was removed,
+and neither broker nor profiles/settings were changed. Artifacts:
+`data/agent-runtime-verification/warning-suite.json` and `warning-smoke.json`.
+This follow-up is NOT deployed to production 4011; fresh owner confirmation is
+required before an HTTP-only update in a window without active runtime workers.
