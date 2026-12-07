@@ -23,6 +23,7 @@ function cliSpec(provider: "codex" | "claude", source: string): ProviderRequest 
   return { ...spec(provider), account: { provider, id: "test", home: directory, executable: process.execPath, args: [fixture] } };
 }
 const codexFinal = [{ type: "item.completed", item: { type: "agent_message", text: "done" } }, { type: "turn.completed", usage: {} }];
+const configWarning = { type: "item.completed", item: { id: "item_0", type: "error", message: "Codex is ignoring 1 unrecognized configuration setting: notice.suppress_unstable_features_warning is ignored" } };
 
 it("sends Ollama a plain model request without tools or fabricated sessions", async () => {
   let packet: any;
@@ -174,6 +175,47 @@ it.each(providerErrors)("preserves the original $type provider error envelope wi
   const events: any[] = [];
   await expect(runProvider(request, (type, data) => events.push({ type, data }))).rejects.toThrow();
   expect(events.filter(event => event.type === "provider.error")).toEqual([{ type: "provider.error", data: envelope }]);
+});
+
+it.each([false, true])("keeps nonfatal error items as evidence without failing a completed exit-zero Codex turn (warnings after final: %s)", async afterFinal => {
+  const warnings = [configWarning, { ...configWarning, item: { ...configWarning.item, id: "item_1", message: "An arbitrary diagnostic, not a keyword allowlist" } }];
+  const protocol = afterFinal ? [...codexFinal, ...warnings] : [...warnings, ...codexFinal];
+  const request = cliSpec("codex", `for (const event of ${JSON.stringify(protocol)}) process.stdout.write(JSON.stringify(event) + '\\n');`);
+  const events: any[] = [];
+  expect((await runProvider(request, (type, data) => events.push({ type, data }))).text).toBe("done");
+  expect(events.filter(event => event.type === "provider.error").map(event => event.data)).toEqual(warnings);
+  expect(events.find(event => event.type === "provider.exited")?.data).toEqual({ exitCode: 0, signal: null, completionType: "turn.completed" });
+});
+
+it.each([
+  { name: "missing completion", protocol: [configWarning, codexFinal[0]], code: 0, completionType: null },
+  { name: "missing final", protocol: [configWarning, codexFinal[1]], code: 0, completionType: "turn.completed" },
+  { name: "empty final", protocol: [configWarning, { type: "item.completed", item: { type: "agent_message", text: " " } }, codexFinal[1]], code: 0, completionType: "turn.completed" },
+  { name: "nonzero exit despite final", protocol: [configWarning, ...codexFinal], code: 7, completionType: "turn.completed" }
+])("does not mistake warnings for success with $name", async ({ protocol, code, completionType }) => {
+  const events: any[] = [];
+  const request = cliSpec("codex", `for (const event of ${JSON.stringify(protocol)}) process.stdout.write(JSON.stringify(event) + '\\n'); process.exitCode = ${code};`);
+  await expect(runProvider(request, (type, data) => events.push({ type, data }))).rejects.toThrow(code ? "CLI exited 7" : "unrecognized configuration");
+  expect(events.find(event => event.type === "provider.exited")?.data).toEqual({ exitCode: code, signal: null, completionType });
+});
+
+it.each([providerErrors[0], providerErrors[1], providerErrors[3]])("does not clear a terminal $type error after a later successful final and exit zero", async envelope => {
+  const claude = envelope.type === "result";
+  const final = claude ? [{ type: "result", subtype: "success", is_error: false, result: "done" }] : codexFinal;
+  const events: any[] = [];
+  const request = cliSpec(claude ? "claude" : "codex", `for (const event of ${JSON.stringify([envelope, ...final])}) process.stdout.write(JSON.stringify(event) + '\\n');`);
+  await expect(runProvider(request, (type, data) => events.push({ type, data }))).rejects.toThrow();
+  expect(events.filter(event => event.type === "provider.error").map(event => event.data)).toEqual([envelope]);
+  expect(events.find(event => event.type === "provider.exited")?.data).toEqual({ exitCode: 0, signal: null, completionType: claude ? "result" : "turn.completed" });
+});
+
+it("redacts nonfatal diagnostics while preserving their original envelope and successful outcome", async () => {
+  vi.stubEnv("PROVIDER_TEST_TOKEN", "private-test-secret");
+  const warning = { ...configWarning, item: { ...configWarning.item, message: "notice private-test-secret", access_token: "another-secret" } };
+  const events: any[] = [];
+  const request = cliSpec("codex", `for (const event of ${JSON.stringify([warning, ...codexFinal])}) process.stdout.write(JSON.stringify(event) + '\\n');`);
+  expect((await runProvider(request, (type, data) => events.push({ type, data }))).text).toBe("done");
+  expect(events.find(event => event.type === "provider.error")?.data).toEqual({ ...warning, item: { ...warning.item, message: "notice [redacted]", access_token: "[redacted]" } });
 });
 
 it("redacts provider error evidence without dropping its structure or inventing a quota source", async () => {

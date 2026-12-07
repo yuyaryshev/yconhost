@@ -22,6 +22,9 @@ if (model === "hang") {
 if (model === "slow") await new Promise(resolve => setTimeout(resolve, 2300));
 if (model === "slow-long") await new Promise(resolve => setTimeout(resolve, 15000));
 if (model === "error") { process.stderr.write("fixture provider failed\n"); process.exit(1); }
+if (model === "warning" || model === "warning-nonzero") {
+  emit({ type: "item.completed", item: { id: "item_0", type: "error", message: "Codex is ignoring 1 unrecognized configuration setting: notice.suppress_unstable_features_warning is ignored" } });
+}
 if (model === "telemetry") {
   process.stderr.write("fixture provider stderr activity\n");
   emit({ type: "item.started", item: { type: "command_execution", id: "fixture-tool", command: "inspect", aggregated_output: "" } });
@@ -39,3 +42,4 @@ if (model === "telemetry-error") {
     emit({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 2 } });
   }
 }
+if (model === "warning-nonzero") process.exitCode = 7;

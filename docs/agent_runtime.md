@@ -86,6 +86,17 @@ not forwarded to the structured event channel.
   Assistant text, tool output, plain stderr and adapter/bootstrap exceptions
   are NOT promoted to provider errors. `run.error`/`turn.failed` remain the
   existing human-readable failure summary; use provider.error for provenance.
+  An error item is diagnostic evidence, NOT necessarily a failed turn: Codex
+  encodes configuration/deprecation warnings this way too. A nonempty final,
+  native completion marker and CLI exit 0 are required for success. Explicit
+  `error`/`turn.failed`, failed Claude results and nonzero exits remain failures,
+  even if a successful final also appears. No warning keyword allowlist is used.
+- `provider.exited` (CLI only): `{exitCode,signal,completionType}` records the
+  child CLI close before adapter outcome classification. `completionType` is
+  `turn.completed`, `result` or null; it identifies the observed native marker,
+  not a success flag. `run.exited` remains the worker/wrapper outcome, so its
+  exitCode alone is not evidence of the original CLI exit code. Spawn failure
+  before a child close does not fabricate a provider.exited event.
 - Codex `command_execution`: `item.started` -> `tool.started`, `item.updated`
   with aggregated output -> `tool.output`, `item.completed` -> `tool.completed`.
   Tool data retains `id`, `command`, `output`, and reported `exitCode`.

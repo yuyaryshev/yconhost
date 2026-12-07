@@ -70,6 +70,17 @@ for (const backend of ["standard", "yopenconsole"] as const) {
       expect(events.filter(event => event.type.startsWith("tool.")).map(event => event.type)).toEqual(["tool.started", "tool.output", "tool.completed"]);
       expect(events.find(event => event.type === "tool.output")?.data).toEqual({ id: "fixture-tool", command: "inspect", output: "partial output" });
       expect(events.every(event => event.runId === telemetry.id && event.requestId === "telemetry")).toBe(true);
+      for (const model of ["warning", "warning-nonzero"]) {
+        await until(() => manager!.get(slot.id).status === "exited");
+        const run = await agents!.start(slot.id, { model, input: "warning acceptance" }, model);
+        await until(() => agents!.get(run.id).status === (model === "warning" ? "completed" : "failed"));
+        const evidence = agents!.events(run.id).events;
+        expect(evidence.find(event => event.type === "provider.error")?.data).toMatchObject({ type: "item.completed", item: { type: "error", message: expect.stringContaining("unrecognized configuration") } });
+        expect(evidence.find(event => event.type === "provider.exited")?.data).toEqual({ exitCode: model === "warning" ? 0 : 7, signal: null, completionType: "turn.completed" });
+        expect(evidence.find(event => event.type === "run.exited")?.data).toMatchObject({ exitCode: model === "warning" ? 0 : 1 });
+        if (model === "warning") expect(agents!.get(run.id).result).toBe("fixture-result: warning acceptance");
+        else expect(agents!.get(run.id).error).toContain("CLI exited 7");
+      }
       await until(() => manager!.get(slot.id).status === "exited");
       const failure = await agents!.start(slot.id, { model: "telemetry-error", input: "provider evidence" }, "telemetry-error");
       await until(() => agents!.get(failure.id).status === "failed");

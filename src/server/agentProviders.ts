@@ -205,7 +205,8 @@ async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: Abo
   };
   signal?.addEventListener("abort", terminate, { once: true });
   if (signal?.aborted) terminate();
-  let outputBytes = 0, stderr = "", failure = "", finalText = "", sessionId = nativeId, usage: Record<string, unknown> | undefined, finalSeen = false;
+  let outputBytes = 0, stderr = "", failure = "", itemDiagnostic = "", finalText = "", sessionId = nativeId, usage: Record<string, unknown> | undefined;
+  let completionType: "turn.completed" | "result" | null = null;
   const commands = new Map<string, string>();
   const lastActivity: Partial<Record<"stdout" | "stderr", number>> = {};
   const activity = (channel: "stdout" | "stderr") => {
@@ -231,10 +232,13 @@ async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: Abo
       // Only protocol error envelopes carry provider provenance, never message/tool text.
       if (event.type === "error" || event.type === "turn.failed" || event.type === "item.completed" && event.item?.type === "error" || event.type === "result" && (event.is_error || event.subtype !== "success")) {
         emit("provider.error", event);
-        failure = String(event.error?.message || event.item?.message || event.message || event.result || event.errors?.join?.("\n") || "Provider failed");
+        const message = String(event.error?.message || event.item?.message || event.message || event.result || event.errors?.join?.("\n") || "Provider failed");
+        // Codex also uses error items for nonfatal config/deprecation warnings.
+        if (event.type === "item.completed") itemDiagnostic = message;
+        else failure = message;
       }
-      if (event.type === "turn.completed") { finalSeen = true; usage = event.usage; }
-      if (event.type === "result") { finalSeen = true; if (event.is_error || event.subtype !== "success") failure = String(event.result || "Claude failed"); else finalText = String(event.result || ""); usage = event.usage; }
+      if (event.type === "turn.completed") { completionType = "turn.completed"; usage = event.usage; }
+      if (event.type === "result") { completionType = "result"; if (event.is_error || event.subtype !== "success") failure = String(event.result || "Claude failed"); else finalText = String(event.result || ""); usage = event.usage; }
       if (event.type === "stream_event" && event.event?.delta?.type === "text_delta") emit("message.delta", { text: event.event.delta.text });
       if (event.item?.type === "agent_message" && typeof event.item.text === "string") {
         if (event.type === "item.completed") finalText = event.item.text;
@@ -261,9 +265,11 @@ async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: Abo
   const prompt = claude && fs.existsSync(instructions) ? `Repository instructions:\n${fs.readFileSync(instructions, "utf8")}\n\n${request.input}` : request.input;
   child.stdin.end(prompt);
   try {
-    const code = await new Promise<number | null>((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });
-    if (code !== 0 || failure) throw new Error(failure || stderr || `CLI exited ${code}`);
-    if (!finalSeen || !finalText.trim()) throw new Error("CLI returned no completed final response");
+    const { code, exitSignal } = await new Promise<{ code: number | null; exitSignal: NodeJS.Signals | null }>((resolve, reject) => { child.once("error", reject); child.once("close", (code, exitSignal) => resolve({ code, exitSignal })); });
+    emit("provider.exited", { exitCode: code, signal: exitSignal, completionType });
+    if (failure) throw new Error(failure);
+    if (code !== 0) throw new Error(`CLI exited ${code}${exitSignal ? ` (${exitSignal})` : ""}${stderr || itemDiagnostic ? `: ${stderr || itemDiagnostic}` : ""}`);
+    if (!completionType || !finalText.trim()) throw new Error(itemDiagnostic || "CLI returned no completed final response");
     if (usage) emit("usage.reported", usage);
     return { text: finalText, nativeSessionId: sessionId, usage };
   } finally { signal?.removeEventListener("abort", terminate); lines.close(); }
