@@ -78,8 +78,8 @@ export async function writeConsoleText(options: {
   const result = (status: ConsoleWriteResult["status"], evidence: ConsoleWriteResult["evidence"], message: string): ConsoleWriteResult => ({ status, writeAcknowledged, submitKeySent, evidence, message, runId: options.runId });
   if (typeof options.waitForUserConfirmation !== "boolean" || typeof options.data !== "string") return result("error", "none", "data must be a string and waitForUserConfirmation is a required boolean without a default. Nothing was written.");
   const text = options.data.replace(/\r\n?/g, "\n");
-  if (!text.trim() || Buffer.byteLength(text) > 65536 || /[\x00-\x08\x0b-\x1f\x7f]/.test(text) || text.includes("\t")) return result("error", "none", "Explicit text mode requires 1..65536 UTF-8 bytes without terminal control characters; use raw mode for keys.");
-  if (!options.codex || /^[!/]/.test(text.trimStart())) return result("error", "none", "Explicit text mode supports Codex/YCodex message composers, not shell/slash commands or unknown TUIs. Nothing was written; raw mode remains available.");
+  if (!text.trim() || Buffer.byteLength(text) > 65536 || /[\x00-\x08\x0b-\x1f\x7f]/.test(text) || text.includes("\t")) return result("error", "none", "Text input requires 1..65536 UTF-8 bytes without terminal control characters. Use the human terminal UI for keys, not this text operation.");
+  if (!options.codex || /^[!/]/.test(text.trimStart())) return result("error", "none", "Text input supports Codex/YCodex message composers, not shell/slash commands or unknown TUIs. Nothing was written. Use the terminal UI or the dedicated shell-command tools instead.");
   let attempted = false;
   try {
     const before = await codexComposer(await options.read());

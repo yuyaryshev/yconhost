@@ -92,3 +92,33 @@ Run: `YCONHOST_TEST_REAL_CODEX=1 pnpm exec vitest run tests/consoleSubmit.window
 (set the environment variable using the local shell syntax). Optionally set
 YCONHOST_TEST_CODEX_EXE to an installed compatible executable. Normal regression
 runs skip the real-CLI test. No production 4011 or active experiment is changed.
+
+## Verified 2026-12-11
+
+- Required boolean is enforced by MCP schema, HTTP, manager and text-operation
+  validation. Missing/invalid values have no console read/write side effects.
+- Regression suite: 245 passed, 1 opt-in native test skipped, 34 files. The
+  opt-in test passed separately with installed YCodex 0.167.2+ycodex.psfix1.
+  One initial default-parallel run timed out in the pre-existing yopenconsole
+  runtime test; it passed separately and in the complete --maxWorkers=2 rerun.
+  No old assertion was relaxed to hide that timeout.
+- Real isolated HTTP on port 61537 verified missing-boolean refusal, multiline
+  submit, a draft without native user input until a human Enter, foreign-draft
+  refusal, busy/delayed generation, and a collapsed large Unicode paste. Every
+  submitted message has exactly one canonical native UserMessage record.
+- Imported the ACTUAL `llm_entry_mcp/src/yconsole-write.ts` client read-only
+  into that isolated test: required-boolean capability discovery, auto-submit,
+  human-confirmed draft and missing-boolean refusal all passed. Its status,
+  evidence and ACK fields match this shared contract; it never appends Enter.
+  Set YCONHOST_TEST_ENTRY_CLIENT to that file to repeat this interoperability
+  check. No neighbor source/configuration was modified by the test.
+- TypeScript and Vite production build passed into the separate directory
+  `data/console-submit-verification/dist`. Vite reports its existing large-chunk
+  advisory. Temporary test HTTP/mock servers, broker and CLI trees are stopped
+  in teardown; isolated profiles/native evidence are retained for diagnosis.
+
+No production HTTP, terminal-host, other console, PM2 recovery or Symcode
+experiment was restarted/updated. This change deliberately breaks missing-mode
+write_console callers; llm_entry and other callers must supply true/false and
+must not silently use the old live host. Only an owner-approved HTTP/UI rollout
+may enable it on 4011; the terminal-host protocol/executable is unchanged.
