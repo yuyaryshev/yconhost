@@ -114,7 +114,7 @@ describe("Persistent terminal host", () => {
     await until(() => manager.get(running.id).status === "running");
     client.disconnect();
     await until(() => !manager.runtimeAvailable());
-    await request(createApp(manager)).post(`/api/consoles/${running.id}/input`).send({ data: "must-not-execute" }).expect(400);
+    await request(createApp(manager)).post(`/api/consoles/${running.id}/raw-input`).send({ data: "must-not-execute" }).expect(400);
     await request(createApp(manager)).get("/api/health").expect(503);
     expect(factory.sessions[0].writes).toEqual([]);
     expect(factory.sessions[0].killed).toBe(false);

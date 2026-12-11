@@ -49,7 +49,8 @@ one is occupied. Explicit port overrides are only needed for isolated tests.
 - `POST /api/batch`
 - `GET /api/consoles/:id`
 - `GET /api/consoles/:id/output`
-- `POST /api/consoles/:id/input`
+- `POST /api/consoles/:id/input` (text operation; required boolean `waitForUserConfirmation`, see [contract](docs/reliable_console_write.md))
+- `POST /api/consoles/:id/raw-input` (human terminal keystrokes, PTY ACK only)
 - `POST /api/consoles/:id/name`
 - `POST /api/consoles/:id/read`
 - `POST /api/consoles/:id/signal`

@@ -187,7 +187,7 @@ describe("Generic folders", () => {
     expect((await folders.snapshot(record.id)).outputTail).toContain("first");
     expect(factory.sessions).toHaveLength(0);
     await request(app).post(`/api/consoles/${record.id}/start`).expect(400);
-    await request(app).post(`/api/consoles/${record.id}/input`).send({ data: "x" }).expect(400);
+    await request(app).post(`/api/consoles/${record.id}/raw-input`).send({ data: "x" }).expect(400);
     await expect(folders.createEntry("monitor", { name: "bad" })).rejects.toThrow("does not support create");
     folders.close("monitor");
     expect(factory.sessions).toHaveLength(0);

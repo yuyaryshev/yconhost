@@ -1128,7 +1128,7 @@ function TerminalPane({
       if (socketRef.current?.readyState === WebSocket.OPEN) {
         socketRef.current.send(JSON.stringify({ type: "input", consoleId: consoleRecord.id, data }));
       } else {
-        void fetch(`/api/consoles/${consoleRecord.id}/input`, {
+        void fetch(`/api/consoles/${consoleRecord.id}/raw-input`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ data })

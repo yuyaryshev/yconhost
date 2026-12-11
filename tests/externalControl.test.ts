@@ -105,7 +105,7 @@ it("has equivalent HTTP/MCP control operations without changing existing input A
     const result = await request(app).post(`/api/consoles/${record.id}/control/actions`).send({ runId: record.runId, controlId: acquired.body.id, revision: acquired.body.revision, actionId: "one", requestId: "button" }).expect(200);
     const polled = await request(app).post("/mcp").send({ method: "tools/call", params: { name: "console_control_events", arguments: { serviceId: "generic" } } }).expect(200);
     expect(JSON.parse(polled.body.result.content[0].text).events[0].id).toBe(result.body.id);
-    await request(app).post(`/api/consoles/${record.id}/input`).send({ data: "still works" }).expect(200);
+    await request(app).post(`/api/consoles/${record.id}/raw-input`).send({ data: "still works" }).expect(200);
     expect(factory.sessions[0].writes.at(-1)).toBe("still works");
   } finally { app.locals.control.dispose(); app.locals.folders.dispose(); }
 });

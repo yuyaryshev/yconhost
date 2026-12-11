@@ -66,8 +66,8 @@ try {
   await until(async () => (await snapshot(tui.id)).text.includes("Runtime test PID"));
   const stateBefore = await api(`/api/consoles/${tui.id}/state`);
   const shellBefore = await api(`/api/consoles/${shell.id}/state`);
-  await api(`/api/consoles/${tui.id}/input`, "POST", { data: "before-" });
-  await api(`/api/consoles/${shell.id}/input`, "POST", { data: "READ\t" });
+  await api(`/api/consoles/${tui.id}/raw-input`, "POST", { data: "before-" });
+  await api(`/api/consoles/${shell.id}/raw-input`, "POST", { data: "READ\t" });
   await until(async () => (await snapshot(shell.id)).text.includes("README.md"));
   check(true, "Tab completion works through the terminal host");
   const native = await api(`/api/consoles/${tui.id}/native`);
@@ -88,12 +88,12 @@ try {
   const restored = await api(`/api/consoles/${tui.id}/state`);
   check(restored.pid === stateBefore.pid && restored.runId === stateBefore.runId && restored.lastStartedAt === stateBefore.lastStartedAt, "Graceful HTTP restart preserves PID, run ID and start time");
   check((await api(`/api/consoles/${shell.id}/state`)).pid === shellBefore.pid && (await snapshot(shell.id)).text.includes("README.md"), "The pending completed command survives without Enter");
-  await api(`/api/consoles/${tui.id}/input`, "POST", { data: "after" });
+  await api(`/api/consoles/${tui.id}/raw-input`, "POST", { data: "after" });
   await until(async () => (await snapshot(tui.id)).text.includes("before-native-after"));
   const screen = await snapshot(tui.id);
   check(screen.alternate && screen.bracketedPaste, "TUI alternate screen and input modes survive reconnect");
   check(true, "Native input while HTTP is absent and browser/API input share the original process");
-  await api(`/api/consoles/${shell.id}/input`, "POST", { data: "\x7f".repeat(100) });
+  await api(`/api/consoles/${shell.id}/raw-input`, "POST", { data: "\x7f".repeat(100) });
   await until(async () => (await snapshot(shell.id)).text.toLowerCase().includes(directory.toLowerCase() + ">"));
   check(true, "Backspace cannot erase the cmd prompt");
   const httpPid = (await processInfo("yconhost")).pid;

@@ -73,16 +73,19 @@ describe("HTTP API", () => {
     expect(response.body.ok).toBe(true);
   });
 
-  it("advertises optional boolean text confirmation and preserves legacy raw HTTP/MCP responses", async () => {
+  it("requires boolean text confirmation before any write and keeps UI keystrokes on a separate raw channel", async () => {
     const created = manager.create({ name: "input compatibility", project: "Default", cwd: dir });
     const call = (args: object) => request(app).post("/mcp").send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "write_console", arguments: { id: created.id, ...args } } });
     const tools = await request(app).post("/mcp").send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     const schema = tools.body.result.tools.find((tool: any) => tool.name === "write_console").inputSchema;
     expect(schema.properties.waitForUserConfirmation).toEqual({ type: "boolean" });
-    expect(schema.required).toEqual(["id", "data"]);
-    await request(app).post(`/api/consoles/${created.id}/input`).send({ data: "raw\r" }).expect(200, { ok: true });
-    const raw = await call({ data: "legacy" }); expect(raw.body.result.content[0].text).toBe("ok");
-    expect(factory.sessions[0].writes).toEqual(["raw\r", "legacy"]);
+    expect(schema.required).toEqual(["id", "data", "waitForUserConfirmation"]);
+    expect(schema.properties.waitForUserConfirmation).not.toHaveProperty("default");
+    await request(app).post(`/api/consoles/${created.id}/input`).send({ data: "must not write" }).expect(400);
+    expect((await call({ data: "must not write" })).body.result.isError).toBe(true);
+    expect(factory.sessions[0].writes).toEqual([]);
+    await request(app).post(`/api/consoles/${created.id}/raw-input`).send({ data: "raw\r" }).expect(200, { ok: true });
+    expect(factory.sessions[0].writes).toEqual(["raw\r"]);
     const draftResult = { status: "draft" as const, writeAcknowledged: true, submitKeySent: false, evidence: "composer" as const, message: "draft" };
     const write = vi.spyOn(manager, "writeText").mockResolvedValue(draftResult);
     const draft = await call({ data: "text\nnext", waitForUserConfirmation: true });
@@ -92,13 +95,13 @@ describe("HTTP API", () => {
     write.mockResolvedValue(sent);
     await request(app).post(`/api/consoles/${created.id}/input`).send({ data: "text", waitForUserConfirmation: false }).expect(200, sent);
     expect(write).toHaveBeenLastCalledWith(created.id, "text", false);
-    expect(factory.sessions[0].writes).toEqual(["raw\r", "legacy"]);
+    expect(factory.sessions[0].writes).toEqual(["raw\r"]);
     write.mockRestore();
     for (const invalid of [null, "false", 0]) {
       await request(app).post(`/api/consoles/${created.id}/input`).send({ data: "never", waitForUserConfirmation: invalid }).expect(400);
       expect((await call({ data: "never", waitForUserConfirmation: invalid })).body.result.isError).toBe(true);
     }
-    expect(factory.sessions[0].writes).toEqual(["raw\r", "legacy"]);
+    expect(factory.sessions[0].writes).toEqual(["raw\r"]);
   });
 
   it("launches only saved pinned actions, detects stale data and never writes into the console", async () => {
@@ -177,7 +180,7 @@ describe("HTTP API", () => {
     const tail = await request(app).get(`/api/consoles/${created.body.id}/output?tailLines=2`).expect(200);
     expect(tail.body.output).toContain("error happened");
 
-    await request(app).post(`/api/consoles/${created.body.id}/input`).send({ data: "dir\r" }).expect(200);
+    await request(app).post(`/api/consoles/${created.body.id}/raw-input`).send({ data: "dir\r" }).expect(200);
     expect(factory.sessions[0].writes.at(-1)).toBe("dir\r");
 
     const state = await request(app).get(`/api/consoles/${created.body.id}/state?tailLines=2`).expect(200);
@@ -617,7 +620,7 @@ describe("HTTP API", () => {
 
     await request(app)
       .post("/mcp")
-      .send({ method: "tools/call", params: { name: "write_console", arguments: { id: restarted.body.id, data: "echo ok\r" } } })
+      .send({ method: "tools/call", params: { name: "send_console_command", arguments: { id: restarted.body.id, command: "echo ok" } } })
       .expect(200);
     expect(factory.sessions.at(-1)?.writes.at(-1)).toBe("echo ok\r");
 

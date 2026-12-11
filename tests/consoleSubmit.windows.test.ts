@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
+import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { TerminalHost } from "../src/server/terminalHost.js";
 import { RuntimeClient } from "../src/server/runtimeClient.js";
@@ -63,6 +64,13 @@ it.runIf(process.platform === "win32" && process.env.YCONHOST_TEST_REAL_CODEX ==
     const composer = async () => codexComposer(await manager.terminalScreen(slot.id));
     await until(async () => { const s = await composer(); return s.ready && s.empty && s.history.includes("Fixture OK"); });
     const write = (data: string, waitForUserConfirmation: boolean) => api(`/api/consoles/${slot.id}/input`, { data, waitForUserConfirmation });
+    const missing = await fetch(`http://127.0.0.1:${port}/api/consoles/${slot.id}/input`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: "MISSING-BOOLEAN-MUST-NOT-SEND" }) });
+    expect(missing.status).toBe(400);
+    const missingMcp = await api("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "write_console", arguments: { id: slot.id, data: "MISSING-BOOLEAN-MUST-NOT-SEND" } } });
+    expect(missingMcp.result.isError).toBe(true);
+    expect((await composer()).empty).toBe(true);
+    expect(messages().some(text => text.includes("MISSING-BOOLEAN-MUST-NOT-SEND"))).toBe(false);
+    audit.cases.push({ name: "required boolean missing over HTTP and MCP", rejectedBeforeWrite: true });
     const first = `AUTO-${crypto.randomUUID()}\nSecond line with spaces\nThird line`;
     const sent = await write(first, false); expect(sent.status).toBe("submitted");
     await until(() => messages().includes(first));
@@ -100,6 +108,28 @@ it.runIf(process.platform === "win32" && process.env.YCONHOST_TEST_REAL_CODEX ==
     await until(() => messages().includes(large));
     expect(messages().filter(m => m === large)).toHaveLength(1);
     audit.cases.push({ name: "large collapsed Unicode paste", ...largeResult, nativeCount: 1 });
+    if (process.env.YCONHOST_TEST_ENTRY_CLIENT) {
+      const { consoleWrite } = await import(pathToFileURL(path.resolve(process.env.YCONHOST_TEST_ENTRY_CLIENT)).href);
+      const entryConfig = { yconsoleUrl: `http://127.0.0.1:${port}/mcp` };
+      const missing = await consoleWrite(entryConfig, { id: slot.id, data: "ENTRY-MISSING-MUST-NOT-SEND" }, new AbortController().signal);
+      expect(missing.isError).toBe(true);
+      expect(messages().some(text => text.includes("ENTRY-MISSING-MUST-NOT-SEND"))).toBe(false);
+      const text = `ENTRY-${crypto.randomUUID()}\nSingle upstream text operation`;
+      const forwarded = await consoleWrite(entryConfig, { id: slot.id, data: text, waitForUserConfirmation: false }, new AbortController().signal);
+      expect(forwarded.isError).not.toBe(true);
+      const result = JSON.parse(forwarded.content[0].text);
+      expect(result.status).toBe("submitted");
+      await until(() => messages().includes(text));
+      expect(messages().filter(m => m === text)).toHaveLength(1);
+      const human = `ENTRY-HUMAN-${crypto.randomUUID()}`;
+      const prepared = await consoleWrite(entryConfig, { id: slot.id, data: human, waitForUserConfirmation: true }, new AbortController().signal);
+      expect(JSON.parse(prepared.content[0].text).status).toBe("draft");
+      expect(messages()).not.toContain(human);
+      await manager.write(slot.id, "\r");
+      await until(() => messages().includes(human));
+      expect(messages().filter(m => m === human)).toHaveLength(1);
+      audit.cases.push({ name: "actual llm_entry_mcp client interoperability", ...result, nativeCount: 1, humanConfirmation: true, missingBooleanRefused: true });
+    }
     audit.ok = true;
   } finally {
     if (slotId) audit.finalScreen = await codexComposer(await manager.terminalScreen(slotId));

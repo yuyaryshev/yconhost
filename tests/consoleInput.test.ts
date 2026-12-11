@@ -76,3 +76,10 @@ it("does not claim arbitrary-shell command execution or append to its unknown in
   const result = await writeConsoleText({ data: "echo test", waitForUserConfirmation: false, codex: false, read: async () => screen(), write: async () => { throw new Error("Must not write"); } });
   expect(result).toMatchObject({ status: "error", writeAcknowledged: false });
 });
+
+it.each([undefined, null, "false", 0])("refuses missing or invalid confirmation before reading/writing: %s", async value => {
+  let accessed = false;
+  const result = await writeConsoleText({ data: "must not send", waitForUserConfirmation: value as any, codex: true,
+    read: async () => { accessed = true; return screen(); }, write: async () => { accessed = true; } });
+  expect(result.status).toBe("error"); expect(accessed).toBe(false);
+});

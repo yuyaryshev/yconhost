@@ -6,12 +6,13 @@ approval/sandbox policy. Production deployment needs separate permission.
 ## Shared API With llm_entry_mcp
 
 `POST /api/consoles/:id/input` body:
-`{data:string, waitForUserConfirmation?:boolean}`.
+`{data:string, waitForUserConfirmation:boolean}`.
 YConsole MCP `write_console` has the same fields plus `id`.
 llm_entry's `yconsole_write` should forward them in ONE upstream call.
 
-- Omitted: unchanged raw input. HTTP returns `{ok:true}`, MCP returns `"ok"`.
-  This is only terminal-write acknowledgement, NOT task submission.
+- Required boolean, no default. Omitted/null/string/number is an error BEFORE
+  any console write. The earlier optional/raw-compatibility proposal was
+  explicitly withdrawn by the owner on 2026-12-11. No raw fallback exists.
 - `true`: paste plain text and observe it in the Codex/YCodex composer. Leave
   it as a human-confirmed draft, without Enter. A later human Enter is manual.
 - `false`: one server operation pastes multiline text, observes the draft,
@@ -20,9 +21,10 @@ llm_entry's `yconsole_write` should forward them in ONE upstream call.
 
 Before forwarding explicit true/false, llm_entry must check upstream
 `tools/list`: `write_console.inputSchema.properties.waitForUserConfirmation`
-must exist with type boolean. An old server ignores unknown fields and only
+must exist with type boolean, be listed in required, and have no default.
+An old server ignores unknown fields and only
 writes raw bytes; silently using it would recreate the incident. Fail closed
-when capability is absent; omission remains compatible with old servers.
+when capability is absent. Every caller must send the boolean explicitly.
 Boolean values are not coerced from strings/null/numbers.
 
 Explicit-mode response (also the JSON text of the MCP result):
@@ -51,9 +53,14 @@ boolean substitutes for status/evidence. A post-write disconnect is uncertain.
 
 Explicit text mode currently recognizes Codex/YCodex composers only. It refuses
 shell commands, slash commands, unknown TUIs, dialogs and disabled input BEFORE
-writing; raw mode remains available for all ordinary consoles. Text is up to
+writing. Shell commands use run_console_command. Text is up to
 64 KiB UTF-8, with CRLF/CR normalized to LF. Terminal control characters and
 tabs are refused, not interpreted as keys. Bracketed paste preserves newlines.
+The WebUI's human keystrokes use the existing raw WebSocket input channel or
+the separate, explicitly named HTTP `/api/consoles/:id/raw-input` channel.
+This is NOT a fallback from the required-boolean text operation and claims
+only terminal-write ACK. Browser fallback and raw diagnostic callers were
+updated to use that separate route; write_console exposes no raw mode.
 
 Existing drafts are never cleared, appended to, or submitted by a new call.
 Explicit operations on one console cannot overlap; raw HTTP/WebSocket/MCP
