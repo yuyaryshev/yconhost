@@ -73,6 +73,34 @@ describe("HTTP API", () => {
     expect(response.body.ok).toBe(true);
   });
 
+  it("advertises optional boolean text confirmation and preserves legacy raw HTTP/MCP responses", async () => {
+    const created = manager.create({ name: "input compatibility", project: "Default", cwd: dir });
+    const call = (args: object) => request(app).post("/mcp").send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "write_console", arguments: { id: created.id, ...args } } });
+    const tools = await request(app).post("/mcp").send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const schema = tools.body.result.tools.find((tool: any) => tool.name === "write_console").inputSchema;
+    expect(schema.properties.waitForUserConfirmation).toEqual({ type: "boolean" });
+    expect(schema.required).toEqual(["id", "data"]);
+    await request(app).post(`/api/consoles/${created.id}/input`).send({ data: "raw\r" }).expect(200, { ok: true });
+    const raw = await call({ data: "legacy" }); expect(raw.body.result.content[0].text).toBe("ok");
+    expect(factory.sessions[0].writes).toEqual(["raw\r", "legacy"]);
+    const draftResult = { status: "draft" as const, writeAcknowledged: true, submitKeySent: false, evidence: "composer" as const, message: "draft" };
+    const write = vi.spyOn(manager, "writeText").mockResolvedValue(draftResult);
+    const draft = await call({ data: "text\nnext", waitForUserConfirmation: true });
+    expect(JSON.parse(draft.body.result.content[0].text)).toEqual(draftResult);
+    expect(write).toHaveBeenLastCalledWith(created.id, "text\nnext", true);
+    const sent = { ...draftResult, status: "submitted" as const, submitKeySent: true, evidence: "tui_history" as const };
+    write.mockResolvedValue(sent);
+    await request(app).post(`/api/consoles/${created.id}/input`).send({ data: "text", waitForUserConfirmation: false }).expect(200, sent);
+    expect(write).toHaveBeenLastCalledWith(created.id, "text", false);
+    expect(factory.sessions[0].writes).toEqual(["raw\r", "legacy"]);
+    write.mockRestore();
+    for (const invalid of [null, "false", 0]) {
+      await request(app).post(`/api/consoles/${created.id}/input`).send({ data: "never", waitForUserConfirmation: invalid }).expect(400);
+      expect((await call({ data: "never", waitForUserConfirmation: invalid })).body.result.isError).toBe(true);
+    }
+    expect(factory.sessions[0].writes).toEqual(["raw\r", "legacy"]);
+  });
+
   it("launches only saved pinned actions, detects stale data and never writes into the console", async () => {
     const launch = vi.fn().mockResolvedValue({ pid: 123 });
     app = createApp(manager, { folders: app.locals.folders, launchPinnedAction: launch });

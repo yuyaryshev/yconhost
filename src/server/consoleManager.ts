@@ -6,6 +6,7 @@ import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import JSON5 from "json5";
 import { compactCardHash, extractCardsFromText, mergeCards } from "./cardExtractor.js";
 import { resolveConsoleBackground } from "../shared/colors.js";
+import { writeConsoleText, type ConsoleWriteResult } from "./consoleInput.js";
 import type { FolderInfo, FolderItem, FolderCapabilities } from "./folderTypes.js";
 import type { LogStore } from "./logStore.js";
 import type { ConsoleStore } from "./consoleStore.js";
@@ -37,6 +38,7 @@ export class ConsoleManager {
   private readonly projectGatherErrors = new Map<string, boolean>();
   private readonly folders = new Map<string, FolderInfo>();
   private disposed = false;
+  private readonly inputOperations = new Set<string>();
 
   constructor(
     private settings: AppSettings,
@@ -603,6 +605,7 @@ export class ConsoleManager {
   }
 
   async write(id: string, data: string): Promise<void> {
+    if (this.inputOperations.has(id)) throw new Error("Console text operation in progress; raw input was not sent. Wait for its result.");
     const item = this.requireConsole(id, true);
     this.touchAccess(item);
     if (!item.session) {
@@ -616,7 +619,27 @@ export class ConsoleManager {
     this.persist();
   }
 
+  async writeText(id: string, data: string, waitForUserConfirmation: boolean): Promise<ConsoleWriteResult> {
+    if (typeof data !== "string" || typeof waitForUserConfirmation !== "boolean") throw new Error("data must be a string and waitForUserConfirmation must be boolean");
+    const item = this.requireConsole(id, true);
+    if (!item.session) throw new Error(`Console ${id} is not running`);
+    if (this.inputOperations.has(id)) throw new Error("Console text operation already in progress; input was not sent");
+    const session = item.session;
+    const runId = item.record.runId;
+    this.inputOperations.add(id);
+    this.touchAccess(item);
+    const assertCurrent = () => { if (item.session !== session || item.record.runId !== runId || this.disposed) throw new Error("Console run changed or stopped"); };
+    try {
+      return await writeConsoleText({ data, waitForUserConfirmation, runId,
+        codex: !item.record.runtimeAgent && /\b(?:ycodex|codex)(?:\.exe|\.cmd)?(?:[\s"']|$)/i.test([item.record.command, item.record.shell, ...item.record.args].join(" ")),
+        read: async () => { assertCurrent(); const screen = await this.terminalScreen(id); assertCurrent(); return screen; },
+        write: async text => { assertCurrent(); await session.write(text); assertCurrent(); item.record.lastInputAt = session.lastInputAt ?? new Date().toISOString(); item.record.updatedAt = item.record.lastInputAt; this.persist(); }
+      });
+    } finally { this.inputOperations.delete(id); }
+  }
+
   async runCommand(id: string, command: string, options: { wait?: boolean; timeoutMs?: number } = {}): Promise<{ status: "started" | "completed"; id: string; command: string; output?: string; exitCode?: number; timedOut?: boolean }> {
+    if (this.inputOperations.has(id)) throw new Error("Console text operation in progress; command was not sent");
     const item = this.requireConsole(id, true);
     this.touchAccess(item);
     if (!item.session) {
