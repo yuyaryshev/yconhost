@@ -122,3 +122,30 @@ experiment was restarted/updated. This change deliberately breaks missing-mode
 write_console callers; llm_entry and other callers must supply true/false and
 must not silently use the old live host. Only an owner-approved HTTP/UI rollout
 may enable it on 4011; the terminal-host protocol/executable is unchanged.
+
+## Production Deployment 2026-12-11
+
+After explicit owner approval, deployed source `b9bcb75` to 4011 at approximately
+19:19 MSK. Built in a separate release directory, backed up the old dist and
+configuration, and copied only the HTTP-owned allowlist plus UI assets. The new
+consoleInput module is included. No runtime LLM workers were active at cutover.
+
+Only PM2 yconhost HTTP restarted: PID 33160 -> 16672. Terminal-host retained PID
+25496, its files/protocol stayed unchanged, and settings.json5 was not modified.
+All 22 existing owned running consoles retained their PID/runId and remained
+alive after both smoke tests. No PM2 save/recovery/startup operation was used.
+
+Production tools/list requires the boolean with no default. A temporary native
+shell roundtrip completed with exitCode 0. A second temporary YCodex used a new
+profile, --no-daemon and a local mock Responses endpoint: multiline false was
+submitted; true stayed a draft until simulated human Enter via raw-input;
+foreign drafts and missing booleans were refused. Each intended message has
+exactly one canonical native UserMessage. Both temporary slots/process trees
+were removed afterward, and the mock HTTP server was closed. User profiles,
+existing tasks, source folders and Symcode consoles were not manipulated.
+
+Backup/audit: `data/deploy-backups/agent-runtime-2026-12-11T16-19-29-184Z`
+contains before/after inventories, manifest/result.json, shell smoke.json and
+text-smoke.json. Rollback restores only its old HTTP/UI files, NEVER saved
+console state or the running broker. LLM Entry received DEPLOY_DONE in its
+existing CR; its own worker/gateway rollout remains with that project's owner.

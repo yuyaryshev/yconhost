@@ -306,3 +306,13 @@ and neither broker nor profiles/settings were changed. Artifacts:
 `data/agent-runtime-verification/warning-suite.json` and `warning-smoke.json`.
 This follow-up is NOT deployed to production 4011; fresh owner confirmation is
 required before an HTTP-only update in a window without active runtime workers.
+
+### Production Follow-Up (2026-12-11)
+
+The owner approved the subsequent HTTP/UI rollout. Source b9bcb75, including
+the nonfatal CLI diagnostic fix and mandatory text-confirmation operation,
+was deployed to 4011 without active runtime workers. HTTP PID 33160 -> 16672;
+terminal-host stayed PID 25496 with unchanged infrastructure files/settings.
+All 22 running owned consoles retained PID/runId and stayed alive. Shell and
+isolated real-YCodex/local-mock text smoke tests passed; test slots were removed.
+Details and backup path: `docs/reliable_console_write.md`, Production Deployment.
