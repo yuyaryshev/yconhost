@@ -46,8 +46,8 @@ explicit legacy `AGENTS_TEMP` still works where that folder already exists.
 The default TTL is four hours (`temporaryConsoles.ttlHours`, owner-configured).
 Latest observed start, input, output or targeted access sets the clock.
 Examples of targeted access: reading the console state, output or screen,
-or polling a particular Runtime run. Listing all consoles or all Runtime
-runs does not keep them alive. Temporary consoles that keep receiving
+editing tags, or polling a particular Runtime run. Listing all consoles or
+all Runtime runs does not keep them alive. Temporary consoles that keep receiving
 activity can live indefinitely, but remain `persistent:false`. A single
 action grants only a new inactivity window. No absolute-age cutoff or
 special grace period for agents or children.
@@ -83,3 +83,14 @@ folders, permissions, source fields or leases.
   the same single-tag filter before pagination. Compact list rows retain
   `tags:[]` where old YConsole returned no field. Do not translate a tag
   into a project name or retry unknown projects without the project.
+
+## Verification
+
+The LLM Entry proxy implements the same project and tag semantics in
+`e110343` and `b6d3566`. Contracts were coordinated without editing the
+Garden or LLM Entry worktrees. The YConsole test suite covers Temp policy,
+the sliding TTL with a silent running process (including loss of the HTTP
+connection), Timeline, Runtime, and tag persistence across restart.
+Playwright verified tag editing, exact-case filtering and folder creation
+through the same-origin UI, against an isolated build. Production port
+4011 and its terminal host were not updated for this change.

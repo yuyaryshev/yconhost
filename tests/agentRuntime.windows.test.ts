@@ -65,6 +65,7 @@ for (const backend of ["standard", "yopenconsole"] as const) {
       await until(() => manager!.get(slot.id).status === "exited");
       const telemetry = await agents!.start(slot.id, { model: "telemetry", input: "protocol events" }, "telemetry");
       await until(() => agents!.get(telemetry.id).status === "completed");
+      await until(() => agents!.events(telemetry.id).events.some(event => event.type === "run.exited"));
       const events = agents!.events(telemetry.id).events;
       expect(events.filter(event => event.type === "provider.activity").map(event => event.data)).toEqual(expect.arrayContaining([{ channel: "stdout" }, { channel: "stderr" }]));
       expect(events.filter(event => event.type.startsWith("tool.")).map(event => event.type)).toEqual(["tool.started", "tool.output", "tool.completed"]);
@@ -74,6 +75,7 @@ for (const backend of ["standard", "yopenconsole"] as const) {
         await until(() => manager!.get(slot.id).status === "exited");
         const run = await agents!.start(slot.id, { model, input: "warning acceptance" }, model);
         await until(() => agents!.get(run.id).status === (model === "warning" ? "completed" : "failed"));
+        await until(() => agents!.events(run.id).events.some(event => event.type === "run.exited"));
         const evidence = agents!.events(run.id).events;
         expect(evidence.find(event => event.type === "provider.error")?.data).toMatchObject({ type: "item.completed", item: { type: "error", message: expect.stringContaining("unrecognized configuration") } });
         expect(evidence.find(event => event.type === "provider.exited")?.data).toEqual({ exitCode: model === "warning" ? 0 : 7, signal: null, completionType: "turn.completed" });
@@ -103,6 +105,7 @@ for (const backend of ["standard", "yopenconsole"] as const) {
       const launch = { provider: "mimic" as const, input: "test replay", manifestFile, mcpConfigFile, recordingFile: manifestFile };
       const replay = await agents!.start(slot.id, launch, "replay");
       await until(() => agents!.get(replay.id).status === "completed");
+      await until(() => agents!.events(replay.id).events.some(event => event.type === "run.exited"));
       expect(agents!.get(replay.id).result).toBe("phase: test replay");
       expect(agents!.events(replay.id).events.map(event => event.type)).toEqual(expect.arrayContaining(["mcp.ready", "tool.completed", "message.completed", "run.exited"]));
       await until(() => manager!.get(slot.id).status === "exited");

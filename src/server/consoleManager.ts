@@ -134,6 +134,7 @@ export class ConsoleManager {
     const item = this.requireConsole(id, true);
     if (tags === undefined) throw new Error("tags is required");
     item.record.tags = normalizeTags(tags);
+    this.touchAccess(item);
     item.record.updatedAt = new Date().toISOString();
     this.persist();
     return item.record.tags;

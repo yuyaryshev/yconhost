@@ -515,6 +515,7 @@ describe("HTTP API", () => {
       expect((await request(tagApp).get("/api/consoles").query({ tag: "FC", project: "Temp" }).expect(200)).body.consoles.map((row: any) => row.id)).toEqual([other.body.id]);
       expect((await request(tagApp).get("/api/consoles").expect(200)).body.consoles).toHaveLength(3);
       await request(tagApp).put(`/api/consoles/${console.id}/tags`).send({ tags: [" keep ", "keep"] }).expect(200, { tags: ["keep"] });
+      expect(managed.list().find(row => row.id === console.id)?.lastAccessedAt).toEqual(expect.any(String));
       await request(tagApp).put(`/api/consoles/${console.id}/tags`).send({ tags: ["valid", 1] }).expect(400);
       expect(JSON.parse((await call("set_console_tags", { id: other.body.id, tags: [] })).body.result.content[0].text)).toEqual({ tags: [] });
       managed.restart(console.id);
