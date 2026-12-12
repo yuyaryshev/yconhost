@@ -112,4 +112,25 @@ passed type checking and 25 focused tests, including its OAuth/OFF gate.
 An isolated end-to-end check confirmed project creation, duplicate rejection,
 and tagged idle console registration only after the project existed. The
 proxy branch was handed to the LLM Entry maintainer for integration; neither
-production service was changed.
+production service was changed during that verification.
+
+## Production Rollout
+
+2026-12-12, 14:48 MSK: after owner approval, deployed `55e6da4` to
+`127.0.0.1:4011`. Only the existing PM2 HTTP app stopped and started (PID
+41492 to 35716). Terminal host PID 25496 and all 24 live console PID/runId
+pairs were unchanged, including the Symcode Lite and YStorage experiment.
+Runtime had no active model runs at cutover. Settings, terminal/worker files
+and PM2 recovery were not changed.
+
+Health reported a connected terminal host, the new UI assets matched the
+staged build, and MCP listed `yconsole_project_create` with the owner
+instruction. A duplicate name was refused; no user-defined folder was
+created. The built-in Temp appeared and existing folders were retained.
+Garden was confirmed `legacy`; `garden-codexgarden-production` does not yet
+exist and must be explicitly created before changing Garden's executor.
+The LLM Entry maintainer received the rollout status; the proxy remains in
+its integration branch and the production LLM Entry worker was not restarted.
+
+Rollback files and pre/post inventories: `data/deploy-backups/console-policy-2026-12-12T11-47-58-643Z`.
+Rollback covers HTTP/UI files only, not console or runtime state.
