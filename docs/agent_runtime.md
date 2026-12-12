@@ -46,8 +46,10 @@ files; no source configuration or credentials are copied from Garden.
 ## HTTP And MCP
 
 - `GET /api/runtime/catalog`, `PUT /api/runtime/configuration`.
-- `POST /api/runtime/consoles`: name/cwd/project, explicit persistent,
+- `POST /api/runtime/consoles`: name/cwd, optional project/tags, explicit persistent,
   requestId, optional externalKey; returns an idle console.
+  See [folder/TTL policy](console_projects_and_tags.md): Temp rejects persistence;
+  services like Garden must use an existing owner-created manual folder.
 - `POST /api/runtime/consoles/:id/runs`: requestId and launch containing
   provider/account/model/reasoningEffort/sessionRef/input, optional CLI
   instructions, Claude mcpConfigFile/alias, or phase-local Codex/Mimic

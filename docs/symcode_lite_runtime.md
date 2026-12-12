@@ -25,7 +25,8 @@ not an actively changing experiment directory for a persistent account.
 ## One Phase
 
 1. `POST /api/runtime/consoles` / `runtime_create_console` with explicit
-   `{requestId,name,cwd,persistent:false,project:"AGENTS_TEMP"}`.
+   `{requestId,name,cwd,persistent:false}` (default Temp, see
+   [folder/TTL policy](console_projects_and_tags.md)).
 2. `POST /api/runtime/consoles/:id/runs` with
    `{requestId,launch:{provider,account,input,mcpConfigFile,manifestFile,recordingFile?}}`
    (MCP `runtime_start` also takes `consoleId`). `input` is the whole prompt

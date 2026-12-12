@@ -36,7 +36,7 @@ for (const backend of ["standard", "yopenconsole"] as const) {
       config.accounts.find(account => account.provider === "codex")!.executable = process.execPath;
       config.accounts.find(account => account.provider === "codex")!.args = [path.resolve("scripts/fixtures/agent-cli.mjs")];
       agents!.catalog.save(config);
-      const slot = await agents!.create({ name: "Persisted LLM", cwd: directory, persistent: true, requestId: "create" });
+      const slot = await agents!.create({ name: "Persisted LLM", project: "Default", cwd: directory, persistent: true, requestId: "create" });
       const first = await agents!.start(slot.id, { model: "slow", input: "before HTTP restart" }, "first");
       await until(() => {
         const state = agents!.get(first.id);

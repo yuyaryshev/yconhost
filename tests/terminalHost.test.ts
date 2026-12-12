@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import xtermHeadless from "@xterm/headless";
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalHost } from "../src/server/terminalHost.js";
 import { RuntimeClient } from "../src/server/runtimeClient.js";
 import { FakeTerminalFactory } from "../src/server/terminal.js";
@@ -202,6 +202,35 @@ describe("Persistent terminal host", () => {
     await until(() => !manager.list().some(item => item.id === temporary.id));
     expect(factory.sessions[0].killed).toBe(true);
     expect(new ConsoleStore(settings).load().some(item => item.id === temporary.id)).toBe(false);
+  });
+
+  it("extends a silent terminal's broker TTL through input and targeted access, then expires it with HTTP disconnected", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const hour = 3600000;
+    const start = Date.parse("2026-12-12T08:00:00Z");
+    try {
+      vi.setSystemTime(start);
+      const console = manager.create({ project: "Temp", name: "silent", persistent: false });
+      await until(() => manager.list().find(row => row.id === console.id)?.status === "running");
+      const session = factory.sessions[0];
+      vi.spyOn(session, "write").mockImplementation(() => {});
+      vi.setSystemTime(start + 3 * hour);
+      await manager.write(console.id, "silent input");
+      vi.setSystemTime(start + 6 * hour);
+      host["sweep"]();
+      expect(session.killed).toBe(false);
+      manager.getState(console.id);
+      await Promise.resolve();
+      const [run] = await client.listRuns();
+      expect(run.lastAccessedAt).toBe(new Date().toISOString());
+      manager.dispose(); client.disconnect();
+      vi.setSystemTime(start + 9 * hour);
+      host["sweep"]();
+      expect(session.killed).toBe(false);
+      vi.setSystemTime(start + 10 * hour + 1);
+      host["sweep"]();
+      expect(session.killed).toBe(true);
+    } finally { vi.useRealTimers(); vi.restoreAllMocks(); }
   });
 
   it("authenticates pipe clients, rejects stale operations and deduplicates a repeated acknowledged input request", async () => {

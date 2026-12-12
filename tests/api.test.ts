@@ -250,7 +250,7 @@ describe("HTTP API", () => {
       remove: { cmd: "echo remove", no_run: !running }, keep: keepConfig,
       idle: { cmd: "echo idle", no_run: true }
     } }));
-    const created = await request(app).post("/api/batch").send({ projectPath: dir }).expect(200);
+    const created = await request(app).post("/api/batch").set("Sec-Fetch-Site", "same-origin").send({ projectPath: dir }).expect(200);
     const [target, keep, idle] = created.body;
     const sessionsBefore = factory.sessions.length;
     await request(app).delete(`/api/consoles/${target.id}/entry`).send({ confirmed: true }).expect(200);
@@ -307,7 +307,7 @@ describe("HTTP API", () => {
       "utf8"
     );
 
-    const response = await request(app).post("/api/batch").send({ projectPath: dir }).expect(200);
+    const response = await request(app).post("/api/batch").set("Sec-Fetch-Site", "same-origin").send({ projectPath: dir }).expect(200);
     expect(response.body.map((item: { name: string }) => item.name)).toEqual(["watch", "disabled"]);
     expect(response.body[0]).toMatchObject({ name: "watch", status: "running" });
     expect(response.body[1]).toMatchObject({ name: "disabled", status: "idle", noRun: true });
@@ -337,11 +337,11 @@ describe("HTTP API", () => {
     const projectManager = new ConsoleManager(settings, new LogStore(settings), factory, undefined, new ProjectStore(settings));
     const projectApp = createApp(projectManager);
 
-    const opened = await request(projectApp).post("/api/batch").send({ projectPath: dir }).expect(200);
+    const opened = await request(projectApp).post("/api/batch").set("Sec-Fetch-Site", "same-origin").send({ projectPath: dir }).expect(200);
     expect(opened.body).toHaveLength(2);
     expect(factory.sessions).toHaveLength(2);
 
-    const duplicate = await request(projectApp).post("/api/batch").send({ projectPath: dir }).expect(200);
+    const duplicate = await request(projectApp).post("/api/batch").set("Sec-Fetch-Site", "same-origin").send({ projectPath: dir }).expect(200);
     expect(duplicate.body).toHaveLength(2);
     expect(factory.sessions).toHaveLength(2);
 
@@ -371,7 +371,7 @@ describe("HTTP API", () => {
   });
 
   it("validates batch projectPath", async () => {
-    await request(app).post("/api/batch").send({}).expect(400);
+    await request(app).post("/api/batch").set("Sec-Fetch-Site", "same-origin").send({}).expect(400);
   });
 
   it("supports MCP-managed projects and registered console slots without mywins", async () => {
@@ -381,15 +381,15 @@ describe("HTTP API", () => {
     const managedManager = new ConsoleManager(settings, new LogStore(settings), managedFactory, undefined, projectStore);
     const managedApp = createApp(managedManager);
 
-    const project = await request(managedApp).post("/api/projects").send({ name: "mcp_project" }).expect(200);
+    const project = await request(managedApp).post("/api/projects").set("Sec-Fetch-Site", "same-origin").send({ name: "mcp_project" }).expect(200);
     expect(project.body).toMatchObject({ name: "mcp_project" });
 
     const projects = await request(managedApp).get("/api/projects").expect(200);
     expect(projects.body.projects).toContainEqual(expect.objectContaining({ name: "mcp_project", consoleCount: 0 }));
 
     const tools = await request(managedApp).post("/mcp").send({ method: "tools/list" }).expect(200);
-    expect(tools.body.tools.map((tool: { name: string }) => tool.name)).toEqual(expect.arrayContaining(["create_project", "list_projects", "register_console"]));
-    expect(tools.body.tools.find((tool: { name: string }) => tool.name === "create_project").description).toContain("does not require or write mywins.json");
+    expect(tools.body.tools.map((tool: { name: string }) => tool.name)).toEqual(expect.arrayContaining(["list_projects", "register_console"]));
+    expect(tools.body.tools.map((tool: { name: string }) => tool.name)).not.toContain("create_project");
 
     const registered = await request(managedApp)
       .post("/mcp")
@@ -410,6 +410,7 @@ describe("HTTP API", () => {
     const managedManager = new ConsoleManager(settings, new LogStore(settings), managedFactory, undefined, new ProjectStore(settings));
     const managedApp = createApp(managedManager);
 
+    await request(managedApp).post("/api/projects").set("Sec-Fetch-Site", "same-origin").send({ name: "scratch" }).expect(200);
     const temporary = await request(managedApp)
       .post("/mcp")
       .send({ method: "tools/call", params: { name: "register_console", arguments: { project: "scratch", name: "temp", command: "echo temp", cwd: dir } } })
@@ -430,32 +431,127 @@ describe("HTTP API", () => {
     expect(managedManager.get(keepSlot.id)).toMatchObject({ id: keepSlot.id, persistent: true });
   });
 
-  it("defaults MCP console creation to AGENTS_TEMP without changing HTTP defaults or explicit projects", async () => {
+  it("defaults agent and HTTP console creation to Temp without creating other folders", async () => {
     const call = (name: string, args: object) => request(app).post("/mcp")
       .send({ method: "tools/call", params: { name, arguments: args } }).expect(200);
     for (const name of ["create_console", "register_console"]) {
       const response = await call(name, { name, command: "echo temp", cwd: dir });
       expect(response.body.result.isError).not.toBe(true);
       expect(JSON.parse(response.body.result.content[0].text)).toMatchObject({
-        project: "AGENTS_TEMP", persistent: false, status: name === "register_console" ? "idle" : "running"
+        project: "Temp", persistent: false, status: name === "register_console" ? "idle" : "running"
       });
-      const explicit = await call(name, { project: "Other", name: `${name}-explicit`, cwd: dir, persistent: true });
-      expect(JSON.parse(explicit.body.result.content[0].text)).toMatchObject({ project: "Other", persistent: true });
+      const refused = await call(name, { project: "Other", name: `${name}-unknown`, cwd: dir, persistent: true });
+      expect(refused.body.result.isError).toBe(true);
+      const explicit = await call(name, { project: " default ", name: `${name}-explicit`, cwd: dir, persistent: true });
+      expect(JSON.parse(explicit.body.result.content[0].text)).toMatchObject({ project: "Default", persistent: true });
     }
-    expect(manager.listProjects()).toContainEqual(expect.objectContaining({ name: "AGENTS_TEMP", type: "manual", consoleCount: 2 }));
+    expect(manager.listProjects()).toContainEqual(expect.objectContaining({ name: "Temp", type: "manual", consoleCount: 2 }));
     const tools = await request(app).post("/mcp").send({ method: "tools/list" }).expect(200);
     for (const name of ["create_console", "register_console"]) {
       const tool = tools.body.result.tools.find((tool: { name: string }) => tool.name === name);
-      expect(tool.description).toContain("preferred for one-off agent requests");
-      expect(tool.inputSchema.properties.project.default).toBe("AGENTS_TEMP");
+      expect(tool.description).toContain("Unknown folders are rejected");
+      expect(tool.inputSchema.properties.project.default).toBe("Temp");
       expect(tool.inputSchema.required ?? []).not.toContain("project");
     }
     const http = await request(app).post("/api/consoles").send({ name: "UI console", cwd: dir }).expect(200);
-    expect(http.body.project).toBe("Default");
+    expect(http.body).toMatchObject({ project: "Temp", persistent: false });
     const deleted = manager.cleanupTemporaryConsoles(new Date(Date.now() + 5 * 60 * 60 * 1000));
-    expect(deleted).toHaveLength(2);
-    expect(manager.list("AGENTS_TEMP")).toHaveLength(0);
-    expect(manager.list("Other")).toHaveLength(2);
+    expect(deleted).toHaveLength(3);
+    expect(manager.list("Temp")).toHaveLength(0);
+    expect(manager.list("Default")).toHaveLength(2);
+  });
+
+  it("refuses all agent folder creation and refuses persistent Temp slots before starting processes", async () => {
+    const call = (name: string, args: object) => request(app).post("/mcp").send({ method: "tools/call", params: { name, arguments: args } }).expect(200);
+    const before = manager.listProjects().map(p => p.name);
+    const refused = (response: Awaited<ReturnType<typeof call>>) => expect(response.body.result.isError).toBe(true);
+    refused(await call("create_project", { name: "forbidden" }));
+    refused(await call("update_folder_settings", { project: "missing", type: "manual", name: "forbidden" }));
+    refused(await call("update_folder_settings", { project: "Default", type: "my_wins", projectPath: dir, confirmed: true }));
+    await request(app).post("/api/projects").send({ name: "forbidden" }).expect(403);
+    await request(app).post("/api/projects").set("Sec-Fetch-Site", "same-origin").set("Origin", "https://foreign.example").send({ name: "forbidden" }).expect(403);
+    await request(app).post("/api/batch").send({ projectPath: dir }).expect(403);
+    await request(app).delete("/api/projects/Temp").expect(400);
+    for (const name of ["create_console", "register_console", "runtime_create_console"]) {
+      const common = { name: "test", cwd: dir, requestId: `request-${name}` };
+      for (const project of [undefined, "", "   ", " tEmP "]) refused(await call(name, { ...common, project, persistent: true }));
+      refused(await call(name, { ...common, project: "forbidden", persistent: false }));
+      refused(await call(name, { ...common, project: null, persistent: false }));
+    }
+    await request(app).post("/api/consoles").send({ project: "typo", name: "no" }).expect(404);
+    await request(app).post("/api/runtime/consoles").send({ name: "no", cwd: dir, requestId: "typo", project: "typo", persistent: false }).expect(404);
+    expect(manager.listProjects().map(p => p.name)).toEqual(before);
+    expect(factory.sessions).toHaveLength(0);
+    expect(manager.list()).toHaveLength(0);
+    refused(await call("create_folder_entry", { project: "Temp", persistent: true, values: { name: "bad" } }));
+    await call("create_folder_entry", { project: "Temp", values: { name: "ordinary" } });
+    expect(manager.list("Temp")[0]).toMatchObject({ persistent: false });
+    const run = await call("runtime_create_console", { name: "worker", cwd: dir, requestId: "worker", project: " ", persistent: false, tags: [" FC ", "FC", ""] });
+    expect(JSON.parse(run.body.result.content[0].text)).toMatchObject({ project: "Temp", persistent: false, tags: ["FC"] });
+    await request(app).post("/api/projects").set("Sec-Fetch-Site", "same-origin").send({ name: "garden-test" }).expect(200);
+    const garden = await request(app).post("/api/runtime/consoles").send({ name: "Garden agent", cwd: dir, project: "garden-test", requestId: "garden-test-agent-1-create", externalKey: "garden-test-agent-1", persistent: true }).expect(200);
+    expect(garden.body).toMatchObject({ project: "garden-test", status: "idle", persistent: true, tags: [] });
+    expect(manager.cleanupTemporaryConsoles(new Date(Date.now() + 5 * 3600000))).not.toContain(garden.body.id);
+  });
+
+  it("normalizes tags, composes exact filters, and retains tag edits across restart and old definitions", async () => {
+    const settings = testSettings(dir);
+    const store = new ConsoleStore(settings);
+    const legacy = manager.registerConsole({ name: "Legacy", project: "Default" });
+    const { tags: _tags, ...old } = legacy;
+    fs.writeFileSync(path.join(dir, "consoles.json"), JSON.stringify([old]));
+    const managed = new ConsoleManager(settings, new LogStore(settings), new FakeTerminalFactory(), store);
+    const tagApp = createApp(managed);
+    const call = (name: string, args: object) => request(tagApp).post("/mcp").send({ method: "tools/call", params: { name, arguments: args } }).expect(200);
+    try {
+      expect(managed.list("Default")[0].tags).toEqual([]);
+      const seeded = await call("register_console", { project: "Default", name: "Tagged", tags: [" FC ", "FC", "", "fc", "C++", "multi word"] });
+      const console = JSON.parse(seeded.body.result.content[0].text);
+      expect(console.tags).toEqual(["FC", "fc", "C++", "multi word"]);
+      const other = await request(tagApp).post("/api/consoles").send({ name: "Other", tags: ["FC"] }).expect(200);
+      const list = await call("list_consoles", { project: "Default", tag: " FC " });
+      expect(JSON.parse(list.body.result.content[0].text).map((row: any) => row.id)).toEqual([console.id]);
+      expect((await request(tagApp).get("/api/consoles").query({ tag: "Fc" }).expect(200)).body.consoles).toEqual([]);
+      expect((await request(tagApp).get("/api/consoles").query({ tag: "FC", project: "Temp" }).expect(200)).body.consoles.map((row: any) => row.id)).toEqual([other.body.id]);
+      expect((await request(tagApp).get("/api/consoles").expect(200)).body.consoles).toHaveLength(3);
+      await request(tagApp).put(`/api/consoles/${console.id}/tags`).send({ tags: [" keep ", "keep"] }).expect(200, { tags: ["keep"] });
+      await request(tagApp).put(`/api/consoles/${console.id}/tags`).send({ tags: ["valid", 1] }).expect(400);
+      expect(JSON.parse((await call("set_console_tags", { id: other.body.id, tags: [] })).body.result.content[0].text)).toEqual({ tags: [] });
+      managed.restart(console.id);
+      expect(managed.get(console.id).tags).toEqual(["keep"]);
+    } finally { tagApp.locals.folders.dispose(); tagApp.locals.control.dispose(); managed.dispose(); }
+    const reloaded = new ConsoleManager(settings, new LogStore(settings), new FakeTerminalFactory(), store);
+    try {
+      expect(reloaded.list(undefined, "keep").map(row => row.name)).toEqual(["Tagged"]);
+      expect(reloaded.get(legacy.id).tags).toEqual([]);
+    } finally { reloaded.dispose(); }
+  });
+
+  it("slides Temp TTL repeatedly on targeted reads and silent input, then stops the silent process after inactivity", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const start = Date.parse("2026-12-12T08:00:00Z");
+      const hour = 3600000;
+      vi.setSystemTime(start);
+      const row = manager.create({ project: "Temp", name: "silent", cwd: dir, persistent: false });
+      const session = factory.sessions.at(-1)!;
+      vi.spyOn(session, "write").mockImplementation(() => {});
+      vi.setSystemTime(start + 3 * hour);
+      await manager.write(row.id, "no echo");
+      vi.setSystemTime(start + 6 * hour);
+      expect(manager.cleanupTemporaryConsoles()).toEqual([]);
+      expect(manager.getState(row.id).lastOutputAt).toBeUndefined();
+      vi.setSystemTime(start + 9 * hour);
+      manager.get(row.id);
+      vi.setSystemTime(start + 12 * hour);
+      expect(manager.cleanupTemporaryConsoles()).toEqual([]);
+      expect(session.killed).toBe(false);
+      expect(manager.list("Temp")[0].persistent).toBe(false);
+      vi.setSystemTime(start + 13 * hour);
+      manager.list("Temp");
+      expect(manager.cleanupTemporaryConsoles()).toEqual([row.id]);
+      expect(session.killed).toBe(true);
+    } finally { vi.useRealTimers(); }
   });
 
   it("expires running temporary shells but preserves recently read or productive sessions", () => {

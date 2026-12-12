@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import JSON5 from "json5";
 import { resolveConsoleBackground } from "../shared/colors.js";
+import { isTempProject, TEMP_PROJECT } from "../shared/consoleProjects.js";
 import type { ConsoleManager } from "./consoleManager.js";
 import { FolderRunner } from "./folderRunner.js";
 import { defaultFolderFields, type FolderCapabilities, type FolderConfig, type FolderField, type FolderInfo, type FolderItem } from "./folderTypes.js";
@@ -30,10 +31,11 @@ export class FolderService {
     this.store = new ProjectStore(manager.getSettings());
     const saved = this.store.listManagedProjects();
     const names = new Set(["Default", ...saved.map((item) => item.name), ...manager.list().map((item) => item.project)]);
+    if (![...names].some(isTempProject)) names.add(TEMP_PROJECT);
     for (const name of names) {
       const previous = saved.find((item) => item.name.toLowerCase() === name.toLowerCase());
       const projectPath = previous?.projectPath ?? manager.list(name).find((item) => item.projectPath)?.projectPath;
-      this.addState({ ...previous, name, id: previous?.id ?? crypto.randomUUID(), type: previous?.type ?? this.legacyType(name, projectPath),
+      this.addState({ ...previous, name, id: previous?.id ?? (isTempProject(name) ? "builtin-temp" : crypto.randomUUID()), type: previous?.type ?? this.legacyType(name, projectPath),
         projectPath, intervalSeconds: previous?.intervalSeconds ?? 60, closeRemoves: previous?.closeRemoves ?? name === "Default",
         gatherErrors: previous?.gatherErrors ?? true, capabilities: previous?.type === "scripted" ? { ...noCapabilities } : { ...editable } });
     }
@@ -56,22 +58,24 @@ export class FolderService {
     await Promise.all(this.list().map((folder) => this.listFolder(folder.id).catch(() => undefined)));
   }
 
-  async configure(config: FolderConfig): Promise<FolderInfo> {
-    const next = this.configurationQueue.catch(() => undefined).then(() => this.configureNow(config));
+  async configure(config: FolderConfig, mode: "owner" | "existing" | "mcp" = "owner"): Promise<FolderInfo> {
+    const next = this.configurationQueue.catch(() => undefined).then(() => this.configureNow(config, mode));
     this.configurationQueue = next.catch(() => undefined);
     return next;
   }
 
-  private async configureNow(config: FolderConfig): Promise<FolderInfo> {
+  private async configureNow(config: FolderConfig, mode: "owner" | "existing" | "mcp"): Promise<FolderInfo> {
     if (this.disposed) throw new Error("Folder service stopped");
     for (const key of ["gatherErrors", "closeRemoves", "confirmed"] as const) if (config[key] !== undefined && typeof config[key] !== "boolean") throw new Error(`${key} must be a boolean`);
     if (typeof config.name !== "string" || !config.name.trim()) throw new Error("Folder name is required");
     const existing = this.states.get(config.name.trim().toLowerCase());
+    if (mode !== "owner" && !existing) throw new Error("Folder not found; create it manually in YConsole");
     if (config.id && existing?.info.id !== config.id) throw new Error("Folder identity mismatch");
     const info: FolderInfo = { ...existing?.info, ...config, name: existing?.info.name ?? config.name.trim(), id: existing?.info.id ?? crypto.randomUUID(),
       intervalSeconds: config.intervalSeconds ?? existing?.info.intervalSeconds ?? 60,
       gatherErrors: config.gatherErrors ?? existing?.info.gatherErrors ?? true, capabilities: { ...editable } };
     if (!["manual", "my_wins", "scripted"].includes(info.type)) throw new Error("Unknown folder type");
+    if (isTempProject(info.name) && info.type !== "manual" && info.type !== existing?.info.type) throw new Error("Temp is reserved for the built-in manual folder");
     if (!Number.isFinite(info.intervalSeconds) || info.intervalSeconds! < 0 || info.intervalSeconds! > 86400) throw new Error("Update interval must be 0..86400 seconds");
     if (info.type === "scripted") {
       if (!info.scriptPath || !path.isAbsolute(info.scriptPath) || !fs.statSync(info.scriptPath).isFile()) throw new Error("An absolute local scriptPath is required");
@@ -84,6 +88,7 @@ export class FolderService {
     } else info.projectPath = undefined;
     if (info.type !== "manual") info.closeRemoves = false;
     const recreate = existing && (existing.info.type !== info.type || existing.info.scriptPath !== info.scriptPath || existing.info.projectPath !== info.projectPath);
+    if (recreate && mode === "mcp") throw new Error("Changing a folder type or source requires the owner UI");
     if (recreate && config.confirmed !== true) throw new Error("Changing source/type recreates the folder and stops its owned sessions; confirmed=true is required");
     const apply = async () => {
       let prepared: { items: FolderItem[]; capabilities: FolderCapabilities } | undefined;
@@ -159,12 +164,13 @@ export class FolderService {
 
   async createEntry(project: string, values: Record<string, string>): Promise<ConsoleRecord[]> {
     const state = this.require(project);
+    if (isTempProject(state.info.name) && values?.persistent === "true") throw new Error("persistent:true is not allowed in Temp");
     return this.locked(state, async () => {
       await this.validateValues(state, values);
       if (!state.info.capabilities.create) throw new Error("Folder does not support create");
       if (state.info.type === "scripted") await this.runner(state).call("create", this.context(state.info), values);
       else if (state.info.type === "my_wins") this.manager.addMywinsEntry(state.info.name, this.mywinsValues(values));
-      else this.manager.registerConsole({ project: state.info.name, name: values.name, description: values.description, pinned_text: values.pinned_text, command: values.command, cwd: values.cwd || undefined, background: values.background, persistent: true });
+      else this.manager.registerConsole({ project: state.info.name, name: values.name, description: values.description, pinned_text: values.pinned_text, command: values.command, cwd: values.cwd || undefined, background: values.background, persistent: !isTempProject(state.info.name) });
       return this.applyList(state);
     });
   }
@@ -237,24 +243,29 @@ export class FolderService {
 
   close(project: string): void {
     const state = this.require(project);
+    if (isTempProject(state.info.name)) throw new Error("The built-in Temp folder cannot be closed");
     this.stopState(state);
     this.states.delete(state.info.name.toLowerCase());
     this.manager.closeProject(state.info.name);
     this.store.removeManagedProject(state.info.name);
   }
 
-  async ensureManual(project: string): Promise<void> {
-    const state = this.states.get(project.toLowerCase());
-    if (!state) { await this.configure({ name: project, type: "manual" }); return; }
-    if (state.info.type !== "manual") throw new Error(this.sourceWriteWarning(project) ?? "Use create_folder_entry for source-controlled folders; use a separate manual project for temporary sessions");
-    this.persist(state);
+  manualConsoleProject(project: unknown, persistent: unknown): string {
+    if (project !== undefined && typeof project !== "string") throw new Error("project must be a string when supplied");
+    const name = (project as string | undefined)?.trim() || TEMP_PROJECT;
+    const state = this.states.get(name.toLowerCase());
+    if (!state) throw new Error(`Folder "${name}" not found; create it manually in YConsole or omit project to use Temp`);
+    if (persistent !== undefined && typeof persistent !== "boolean") throw new Error("persistent must be a boolean");
+    if (isTempProject(state.info.name) && persistent === true) throw new Error("persistent:true is not allowed in Temp");
+    if (state.info.type !== "manual") throw new Error(this.sourceWriteWarning(name) ?? "Use create_folder_entry for source-controlled folders; omit project to use Temp");
+    return state.info.name;
   }
 
   sourceWriteWarning(project: string): string | undefined {
     const info = this.require(project).info;
     if (info.type !== "my_wins") return undefined;
     const file = ["mywins.json", "my_wins.json"].map((name) => path.join(info.projectPath!, name)).find((candidate) => fs.existsSync(candidate)) ?? path.join(info.projectPath!, "mywins.json");
-    return `WARNING: Changing entries in folder ${JSON.stringify(info.name)} writes the source file ${file}. Prefer editing this file directly, then call reload_project_config. For temporary sessions, create a separate manual project with create_project(type="manual") and use create_console/register_console there; do not add them to this file-backed folder.`;
+    return `WARNING: Changing entries in folder ${JSON.stringify(info.name)} writes the source file ${file}. Prefer editing this file directly, then call reload_project_config. For temporary sessions, use Temp or a separate manual project already created by the owner; do not add them to this file-backed folder.`;
   }
 
   setGatherErrors(project: string, enabled: boolean): void {

@@ -82,7 +82,7 @@ UI использует собственные диалоги и не требу
 
 `create_console`/`register_console` не добавляют временные записи в `my_wins`.
 MCP `create_console`/`register_console` без `project` автоматически используют
-manual-папку `AGENTS_TEMP`: предпочтительно для разовых запросов агентов.
+manual-папку `Temp` для разовых запросов агентов. См. [контракт Temp и тегов](console_projects_and_tags.md).
 Папка создаётся при первом обращении; явно указанный проект имеет приоритет.
 Временность и TTL сохраняются, `persistent: true` отключает автоудаление.
 HTTP API и UI без проекта по-прежнему используют `Default`.
@@ -254,7 +254,7 @@ PID yconhost остался 17796, сохранены PID 17 работающи�
 Прежние специализированные CRUD-пути `/mywins` удалены, чтобы не обходить
 единые проверки формы, конфликтов и подтверждения удаления.
 
-MCP: `create_project`, `get_folder_settings`, `update_folder_settings`, `list_folder`,
+MCP: `get_folder_settings`, `update_folder_settings`, `list_folder`,
 `get_folder_fields`, `create_folder_entry`, `update_folder_entry`, `delete_folder_entry`.
 Старые команды запуска/ввода и ожидания выполнения остаются для owned-консолей.
 `create_console`/`register_console` предназначены только для manual-папок и сохраняют
@@ -264,6 +264,9 @@ MCP: `create_project`, `get_folder_settings`, `update_folder_settings`, `list_fo
 не является частью автоматической проверки.
 
 ## Проверка 2026-11-05: AGENTS_TEMP
+
+Историческое поведение; заменено на штатный `Temp`. Раздел `AGENTS_TEMP`
+не удаляется и остаётся доступным при явном указании, если существует.
 
 MCP-инструменты создания консоли теперь используют `AGENTS_TEMP`, если `project`
 не передан. `register_console` больше не требует `project` в схеме; значение

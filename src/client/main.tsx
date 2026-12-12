@@ -13,6 +13,8 @@ import { ScreenSelection, type ScreenSnapshot } from "./ScreenSelection.js";
 import { PinnedText } from "./PinnedTextPanel.js";
 import { unreadCards } from "./cards.js";
 import { readableForeground } from "../shared/colors.js";
+import { isTempProject } from "../shared/consoleProjects.js";
+import { matchesTag } from "../shared/consoleTags.js";
 import type { NativeWindowState, ProjectSummary } from "../server/types.js";
 import type { FolderCapabilities } from "../server/folderTypes.js";
 import { FolderEntryDialog, FolderSettingsDialog, requestJson } from "./FolderDialogs.js";
@@ -22,6 +24,7 @@ type ConsoleRecord = {
   runtimeAgent?: boolean;
   id: string;
   name: string;
+  tags?: string[];
   project: string;
   projectPath?: string;
   cwd: string;
@@ -105,6 +108,13 @@ const terminalThemes: Record<AppTheme, { background: string; foreground: string;
 
 function App() {
   const [consoles, setConsoles] = useState<ConsoleRecord[]>([]);
+  const [tagFilter, setTagFilter] = useState("");
+  const [newTags, setNewTags] = useState("");
+  const [tagTarget, setTagTarget] = useState<{ id: string; name: string }>();
+  const [tagDraft, setTagDraft] = useState("");
+  const [tagError, setTagError] = useState("");
+  const [tagSaving, setTagSaving] = useState(false);
+  const tagDialog = useDialogStore();
   const [projectInfos, setProjectInfos] = useState<ProjectSummary[]>([]);
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
@@ -134,6 +144,13 @@ function App() {
   const [entryTarget, setEntryTarget] = useState<{ project: string; id?: string; operation?: "create" | "new"; version: number }>();
   const [folderSettingsTarget, setFolderSettingsTarget] = useState<{ project?: string; version: number }>();
   const selected = consoles.find((item) => item.id === selectedId);
+  const knownTags = [...new Set(consoles.flatMap(item => item.tags ?? []))].sort();
+  if (tagFilter && !knownTags.includes(tagFilter)) knownTags.push(tagFilter);
+  function openTags(item: ConsoleRecord) {
+    setTagTarget({ id: item.id, name: item.name });
+    setTagDraft((item.tags ?? []).join("\n")); setTagError("");
+    tagDialog.show();
+  }
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -232,7 +249,7 @@ function App() {
     const response = await fetch("/api/consoles", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ shell: "cmd.exe", name: "cmd.exe" })
+      body: JSON.stringify({ shell: "cmd.exe", name: "cmd.exe", project: "Default" })
     });
     const created = (await response.json()) as ConsoleRecord;
     setSelectedId(created.id);
@@ -247,10 +264,12 @@ function App() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        project: "Default",
         shell,
         command: command.trim() || undefined,
         cwd: cwd.trim() || undefined,
-        name: command.trim() || shell
+        name: command.trim() || shell,
+        tags: newTags.split("\n")
       })
     });
     const created = (await response.json()) as ConsoleRecord;
@@ -283,6 +302,7 @@ function App() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          project: "Default",
           shell: "cmd.exe",
           cwd: target,
           name: target.split(/[\\/]/).filter(Boolean).at(-1) ?? "cmd.exe"
@@ -478,6 +498,10 @@ function App() {
       <div className="console-scroll" ref={scrollRef}>
         <div className="app-body">
           <aside className="sidebar">
+            {knownTags.length ? <select className="project-console-search console-tag-filter" aria-label="Filter by tag" value={tagFilter} onChange={event => setTagFilter(event.target.value)}>
+              <option value="">All tags</option>
+              {knownTags.map(tag => <option key={tag} value={tag}>{tag}</option>)}
+            </select> : null}
             <div className="project-list">
               {projects.map((group) => (
                 <section key={group.project} className="project-group">
@@ -504,7 +528,7 @@ function App() {
                     onNewConsole={() => openAddEntry(group.project, "new")}
                   />
                   {!collapsedProjects.has(group.project) ? (
-                    <ProjectConsoleList consoles={group.consoles} selectedId={selectedId} theme={theme} onSelect={setSelectedId} onClose={closeConsole} onEditConfig={openEditEntry} onDeleteConfig={deleteEntry} />
+                    <ProjectConsoleList consoles={group.consoles} tag={tagFilter} selectedId={selectedId} theme={theme} onSelect={setSelectedId} onClose={closeConsole} onEditConfig={openEditEntry} onDeleteConfig={deleteEntry} onEditTags={openTags} />
                   ) : null}
                 </section>
               ))}
@@ -533,6 +557,21 @@ function App() {
           </section>
         </div>
       </div>
+
+      <Dialog store={tagDialog} className="dialog" backdrop={<div className="backdrop" />}>
+        <DialogHeading className="dialog-title">Tags: {tagTarget?.name}</DialogHeading>
+        <form onSubmit={event => {
+          event.preventDefault();
+          if (!tagTarget || tagSaving) return;
+          setTagSaving(true); setTagError("");
+          void requestJson(`/api/consoles/${encodeURIComponent(tagTarget.id)}/tags`, "PUT", { tags: tagDraft.split("\n") })
+            .then(async () => { await refresh(); tagDialog.hide(); }).catch(error => setTagError(error.message)).finally(() => setTagSaving(false));
+        }}>
+          <label>Tags (one per line)<textarea rows={5} value={tagDraft} onChange={event => setTagDraft(event.target.value)} /></label>
+          {tagError ? <p className="form-error" role="alert">{tagError}</p> : null}
+          <div className="dialog-actions"><DialogDismiss type="button" className="secondary-button">Cancel</DialogDismiss><Button className="primary-button" type="submit" disabled={tagSaving}>Save</Button></div>
+        </form>
+      </Dialog>
 
       <Dialog store={folderDialog} className="dialog" backdrop={<div className="backdrop" />}>
         <DialogHeading className="dialog-title">Open folder</DialogHeading>
@@ -586,6 +625,7 @@ function App() {
           Working directory
           <input id="console-cwd" name="cwd" value={cwd} onChange={(event) => setCwd(event.target.value)} placeholder="Current yconhost directory" />
         </label>
+        <label>Tags (one per line)<textarea rows={2} value={newTags} onChange={event => setNewTags(event.target.value)} /></label>
         <div className="dialog-actions">
           <DialogDismiss className="secondary-button">Cancel</DialogDismiss>
           <Button className="primary-button" onClick={createAdvancedConsole}>
@@ -780,7 +820,7 @@ function ProjectHeader({
             {canCreate ? <button onClick={() => { setOpen(false); onAddConsole(); }}>Add console...</button> : null}
             <button onClick={() => void onMarkRead()}>All read</button>
             </> : null}
-            <button onClick={() => { setOpen(false); void onClose(project); }}>Close</button>
+            {!isTempProject(project) ? <button onClick={() => { setOpen(false); void onClose(project); }}>Close</button> : null}
           </div>
         ) : null}
       </div>
@@ -793,24 +833,26 @@ function ProjectHeader({
   );
 }
 
-function ProjectConsoleList({ consoles, selectedId, theme, onSelect, onClose, onEditConfig, onDeleteConfig }: {
+function ProjectConsoleList({ consoles, tag, selectedId, theme, onSelect, onClose, onEditConfig, onDeleteConfig, onEditTags }: {
   consoles: ConsoleRecord[];
+  tag: string;
   selectedId?: string;
   theme: AppTheme;
   onSelect: (id: string) => void;
   onClose: (id: string) => Promise<void>;
   onEditConfig: (id: string) => void;
   onDeleteConfig: (id: string) => Promise<void>;
+  onEditTags: (item: ConsoleRecord) => void;
 }) {
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
   const isLarge = consoles.length > 10;
-  const visible = selectProjectConsoles(consoles, query, showAll);
+  const visible = selectProjectConsoles(consoles.filter(item => matchesTag(item.tags, tag)), query, showAll || Boolean(tag));
   return (
     <div className="project-consoles" data-large={isLarge}>
       {isLarge ? <input className="project-console-search" type="search" aria-label="Поиск консолей" placeholder="Поиск консолей" value={query} onChange={(event) => setQuery(event.target.value)} /> : null}
       {visible.length === 0 ? <div className="empty-project">{query ? "Ничего не найдено" : "Нет недавних запусков"}</div> : null}
-      {visible.map((item) => <ConsoleRow key={item.id} item={item} active={item.id === selectedId} theme={theme} onSelect={() => onSelect(item.id)} onClose={onClose} onEditConfig={() => onEditConfig(item.id)} onDeleteConfig={() => onDeleteConfig(item.id)} />)}
+      {visible.map((item) => <ConsoleRow key={item.id} item={item} active={item.id === selectedId} theme={theme} onSelect={() => onSelect(item.id)} onClose={onClose} onEditConfig={() => onEditConfig(item.id)} onDeleteConfig={() => onDeleteConfig(item.id)} onEditTags={() => onEditTags(item)} />)}
       {isLarge ? <button className="project-show-all" aria-expanded={showAll} onClick={() => { setQuery(""); setShowAll((value) => !value); }}>{showAll ? "Свернуть компактно" : "Показать все"}</button> : null}
     </div>
   );
@@ -839,10 +881,11 @@ function RecentProjectRow({ project, onSelect, onClose }: { project: RecentProje
   );
 }
 
-function ConsoleActionsMenu({ consoleRecord, onEditConfig, onDelete }: {
+function ConsoleActionsMenu({ consoleRecord, onEditConfig, onDelete, onEditTags }: {
   consoleRecord: ConsoleRecord;
   onEditConfig: () => void;
   onDelete: () => Promise<void>;
+  onEditTags?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -853,6 +896,7 @@ function ConsoleActionsMenu({ consoleRecord, onEditConfig, onDelete }: {
       {open ? (
         <div className="dropdown-menu detail-dropdown">
           {consoleRecord.capabilities?.update !== false && !consoleRecord.orphaned ? <button onClick={() => { setOpen(false); onEditConfig(); }}>Settings...</button> : null}
+          {onEditTags ? <button onClick={() => { setOpen(false); onEditTags(); }}>Edit tags...</button> : null}
           {consoleRecord.capabilities?.delete !== false ? <button onClick={() => { setOpen(false); void onDelete(); }}>
             {consoleRecord.projectPath ? "Delete from mywins.json" : consoleRecord.sourceKey !== undefined ? "Delete from source" : "Delete console"}
           </button> : null}
@@ -869,7 +913,8 @@ function ConsoleRow({
   onSelect,
   onClose,
   onEditConfig,
-  onDeleteConfig
+  onDeleteConfig,
+  onEditTags
 }: {
   item: ConsoleRecord;
   active: boolean;
@@ -878,6 +923,7 @@ function ConsoleRow({
   onClose: (id: string) => Promise<void>;
   onEditConfig: () => void;
   onDeleteConfig: () => Promise<void>;
+  onEditTags: () => void;
 }) {
   const showErrorBadge = item.status !== "idle" && item.status !== "exited" && item.unseenErrorCount > 0;
   const isDefault = item.project === "Default";
@@ -887,6 +933,7 @@ function ConsoleRow({
     <div className={`console-row ${active ? "active" : ""}`} style={{ "--console-label-bg": labelColor, "--console-label-fg": readableForeground(labelColor ?? terminalThemes[theme].background) } as React.CSSProperties} onClick={onSelect}>
       <span className={`status ${item.status}`}>{consoleStatusGlyph(item.status)}</span>
       <span className="console-title" title={item.description}>{item.name}{item.orphaned ? " (orphaned)" : ""}</span>
+      {item.tags?.length ? <span className="console-row-tags" title={item.tags.join(", ")}>{item.tags.map(tag => `#${tag}`).join(" ")}</span> : null}
       {showErrorBadge ? <span className="badge">{item.unseenErrorCount}</span> : null}
       <div className="console-row-actions">
         {canClose ? (
@@ -902,7 +949,7 @@ function ConsoleRow({
             <CloseIcon />
           </button>
         ) : null}
-        {!item.readonly ? <ConsoleActionsMenu consoleRecord={item} onEditConfig={onEditConfig} onDelete={onDeleteConfig} /> : null}
+        {!item.readonly ? <ConsoleActionsMenu consoleRecord={item} onEditConfig={onEditConfig} onDelete={onDeleteConfig} onEditTags={onEditTags} /> : null}
       </div>
     </div>
   );

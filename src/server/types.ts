@@ -10,6 +10,7 @@ export interface NativeWindowState {
 }
 
 export interface ConsoleCreateRequest extends SourceMetadata {
+  tags?: string[];
   runtimeAgent?: boolean;
   lastStartedAt?: string;
   createdAt?: string;
@@ -41,6 +42,7 @@ export interface ConsoleRegisterRequest extends ConsoleCreateRequest {
 }
 
 export interface ConsoleDefinition extends SourceMetadata {
+  tags?: string[];
   runtimeAgent?: boolean;
   lastStartedAt?: string;
   createdAt?: string;
@@ -68,6 +70,7 @@ export interface ConsoleDefinition extends SourceMetadata {
 }
 
 export interface ConsoleRecord extends SourceMetadata {
+  tags: string[];
   runtimeAgent?: boolean;
   runId?: string;
   runtimeConnected?: boolean;

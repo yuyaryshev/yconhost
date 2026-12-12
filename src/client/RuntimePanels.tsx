@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import { providerIds, type AgentConfiguration, type AgentRun, type ControlActionRequest, type ControlBinding, type PanelAction, type ProviderId } from "../shared/agentRuntime.js";
+import { isTempProject, TEMP_PROJECT } from "../shared/consoleProjects.js";
 import { requestJson } from "./FolderDialogs.js";
 
 type DialogStore = ReturnType<typeof useDialogStore>;
@@ -73,19 +74,22 @@ export function ExternalControlPanel({ consoleId }: { consoleId: string }) {
 }
 
 export function AgentCreateDialog({ dialog, onCreated }: { dialog: DialogStore; onCreated: (id: string) => Promise<void> }) {
-  const [name, setName] = useState(""); const [cwd, setCwd] = useState(""); const [project, setProject] = useState("Agents");
-  const [persistent, setPersistent] = useState(true); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const [name, setName] = useState(""); const [cwd, setCwd] = useState(""); const [project, setProject] = useState("");
+  const [tags, setTags] = useState("");
+  const [persistent, setPersistent] = useState(false); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const temporary = isTempProject(project.trim() || TEMP_PROJECT);
   const attempt = useRef<{ key: string; id: string } | undefined>(undefined);
   return <Dialog store={dialog} className="dialog runtime-dialog" backdrop={<div className="backdrop" />}>
     <DialogHeading className="dialog-title">New LLM console</DialogHeading>
     <form onSubmit={event => { event.preventDefault(); setBusy(true); setError("");
-      const payload = { name, cwd, project, persistent };
+      const payload = { name, cwd, project, persistent: !temporary && persistent, tags: tags.split("\n") };
       void requestJson<{ id: string }>("/api/runtime/consoles", "POST", { ...payload, requestId: requestIdFor(attempt, payload) })
         .then(async result => { await onCreated(result.id); attempt.current = undefined; dialog.hide(); }).catch(reason => setError(reason.message)).finally(() => setBusy(false)); }}>
       <fieldset disabled={busy} className="runtime-form"><label>Name<input required value={name} onChange={event => setName(event.target.value)} /></label>
         <label>Working directory<input required value={cwd} onChange={event => setCwd(event.target.value)} /></label>
-        <label>Project<input required value={project} onChange={event => setProject(event.target.value)} /></label>
-        <label className="checkbox-label"><input type="checkbox" checked={persistent} onChange={event => setPersistent(event.target.checked)} />Persistent</label></fieldset>
+        <label>Project<input placeholder={TEMP_PROJECT} value={project} onChange={event => setProject(event.target.value)} /></label>
+        <label>Tags (one per line)<textarea rows={2} value={tags} onChange={event => setTags(event.target.value)} /></label>
+        <label className="checkbox-label"><input type="checkbox" disabled={temporary} checked={!temporary && persistent} onChange={event => setPersistent(event.target.checked)} />Persistent</label></fieldset>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       <div className="dialog-actions"><DialogDismiss type="button" className="secondary-button">Cancel</DialogDismiss><Button type="submit" className="primary-button" disabled={busy}>Create</Button></div>
     </form>

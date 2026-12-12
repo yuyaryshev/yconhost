@@ -137,7 +137,7 @@ export function runtimeSessionTimeline(agents: AgentRuntime, manager: ConsoleMan
     let slotId: string | undefined, runId: string | undefined, cwd: string | undefined;
     try {
       cwd = await fs.mkdtemp(path.join(os.tmpdir(), "yconhost-timeline-"));
-      const slot = await agents.create({ name: "Session Timeline analyzer", project: "AGENTS_TEMP", cwd, persistent: false, requestId: randomUUID() });
+      const slot = await agents.create({ name: "Session Timeline analyzer", cwd, persistent: false, requestId: randomUUID() });
       slotId = slot.id;
       const run = await agents.start(slot.id, { input: prompt, provider: "codex", account: "codexes", model: "gpt-6.2-sol", reasoningEffort: "low" }, randomUUID(), "timeline");
       runId = run.id;

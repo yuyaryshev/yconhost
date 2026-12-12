@@ -58,9 +58,9 @@ await until(async () => (await api("/api/health")).ok);
 const before = (await api("/api/consoles")).consoles;
 const hostPid = (await processInfo("yconhost-terminal-host")).pid;
 try {
-  const tui = await api("/api/consoles", "POST", { project: "AGENTS_TEMP", name: "runtime_check_tui", persistent: false, cwd: directory, shell: process.execPath, args: [path.resolve("scripts/fixtures/runtime-tui.mjs"), trace] });
+  const tui = await api("/api/consoles", "POST", { name: "runtime_check_tui", persistent: false, cwd: directory, shell: process.execPath, args: [path.resolve("scripts/fixtures/runtime-tui.mjs"), trace] });
   ids.push(tui.id);
-  const shell = await api("/api/consoles", "POST", { project: "AGENTS_TEMP", name: "runtime_check_completion", persistent: false, cwd: directory, shell: "cmd.exe", args: ["/d", "/q", "/k"] });
+  const shell = await api("/api/consoles", "POST", { name: "runtime_check_completion", persistent: false, cwd: directory, shell: "cmd.exe", args: ["/d", "/q", "/k"] });
   ids.push(shell.id);
   await until(async () => (await api(`/api/consoles/${tui.id}/state`)).pid && (await api(`/api/consoles/${shell.id}/state`)).pid);
   await until(async () => (await snapshot(tui.id)).text.includes("Runtime test PID"));

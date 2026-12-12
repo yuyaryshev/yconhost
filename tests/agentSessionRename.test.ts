@@ -59,7 +59,7 @@ it("does not follow a changed account home or a new default into another profile
 
 it("renames native metadata without stopping or replacing an active console execution", async () => {
   const imported = session();
-  const slot = await agents.create({ name: "active", cwd: directory, persistent: true, requestId: "active-slot" });
+  const slot = await agents.create({ name: "active", project: "Default", cwd: directory, persistent: true, requestId: "active-slot" });
   const run = await agents.start(slot.id, { provider: "codex", account: "named", sessionRef: imported.id, input: "fake running turn" }, "active-run");
   const before = manager.get(slot.id);
   expect(await agents.renameSession(imported.id, "renamed while active")).toMatchObject({ supported: true, renamed: true });
@@ -101,7 +101,7 @@ it("validates name/sessionRef and reports an as-yet unbound native identity with
   for (const name of ["", "  ", "a\nb", "a\0b", "x".repeat(201), 42]) await request(app).post(`/api/runtime/sessions/${imported.id}/rename`).send({ name }).expect(400);
   await request(app).post("/api/runtime/sessions/absent/rename").send({ name: "a name" }).expect(404);
   expect(fs.existsSync(path.join(home, "fixture-metadata-calls.jsonl"))).toBe(false);
-  const slot = await agents.create({ name: "unbound", cwd: directory, persistent: true, requestId: "create" });
+  const slot = await agents.create({ name: "unbound", project: "Default", cwd: directory, persistent: true, requestId: "create" });
   const run = await agents.start(slot.id, { input: "fake terminal only" }, "start");
   expect(await agents.renameSession(run.sessionRef, "a name")).toMatchObject({ renamed: false, supported: true, message: expect.stringContaining("identity is not known") });
 });

@@ -308,6 +308,22 @@ h2 {
   outline-offset: -1px;
 }
 
+.sidebar .console-tag-filter {
+  margin: 6px 8px;
+  width: calc(100% - 16px);
+}
+
+.console-row-tags {
+  flex: 0 1 auto;
+  max-width: 32%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.8;
+  font-size: 11px;
+}
+
 .console-title {
   overflow: hidden;
   text-overflow: ellipsis;

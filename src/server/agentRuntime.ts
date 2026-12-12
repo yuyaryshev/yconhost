@@ -58,8 +58,9 @@ export class AgentRuntime {
     return old;
   }
 
-  create(body: { requestId: string; name: string; project?: string; cwd: string; persistent: boolean; externalKey?: string }) {
+  create(body: { requestId: string; name: string; project?: string; cwd: string; persistent: boolean; externalKey?: string; tags?: string[] }) {
     return this.serial(async () => {
+      const project = this.folders.manualConsoleProject(body.project, body.persistent);
       const key = signature(["create", body]);
       const before = this.previous(body.requestId, key);
       if (before) return this.manager.get(before.consoleId);
@@ -67,8 +68,7 @@ export class AgentRuntime {
       if (body.externalKey !== undefined) runtimeId(body.externalKey, "externalKey");
       const existing = body.externalKey && this.registry.slots.find(slot => slot.externalKey === body.externalKey && this.manager.list().some(record => record.id === slot.consoleId));
       if (existing) { this.registry.operations.push({ requestId: body.requestId, signature: key, kind: "create", consoleId: existing.consoleId }); this.save(); return this.manager.get(existing.consoleId); }
-      await this.folders.ensureManual(body.project || "Agents");
-      const record = this.manager.registerConsole({ name: body.name.trim(), project: body.project || "Agents", cwd: body.cwd, persistent: body.persistent, command: "", shell: process.execPath, args: [], noRun: true, gatherErrors: false, runtimeAgent: true });
+      const record = this.manager.registerConsole({ name: body.name.trim(), project, cwd: body.cwd, persistent: body.persistent, tags: body.tags, command: "", shell: process.execPath, args: [], noRun: true, gatherErrors: false, runtimeAgent: true });
       this.registry.slots.push({ consoleId: record.id, externalKey: body.externalKey });
       this.registry.operations.push({ requestId: body.requestId, signature: key, kind: "create", consoleId: record.id }); this.save();
       return record;
@@ -132,14 +132,14 @@ export class AgentRuntime {
     });
   }
 
-  get(id: string): AgentRun & { capabilities: ReturnType<typeof providerCapabilities> } {
+  get(id: string, touch = true): AgentRun & { capabilities: ReturnType<typeof providerCapabilities> } {
     const indexed = this.registry.runs.find(run => run.id === id);
     if (!indexed) throw new Error("Agent run not found");
     const directory = this.directory(id);
     const run = readAgentJson<AgentRun>(path.join(directory, "state.json"), undefined!);
     if (!run) throw new Error("Agent run state unavailable");
     const consoleRecord = this.manager.list().find(item => item.id === run.consoleId);
-    if (consoleRecord?.persistent === false) this.manager.get(consoleRecord.id);
+    if (touch && consoleRecord?.persistent === false) this.manager.get(consoleRecord.id);
     const binding = readAgentJson<{ consoleRunId?: string }>(path.join(directory, "binding.json"), {});
     run.consoleRunId = binding.consoleRunId;
     if (["starting", "running"].includes(run.status)) {
@@ -161,7 +161,7 @@ export class AgentRuntime {
     return { ...run, capabilities: providerCapabilities(run.selection.provider) };
   }
 
-  list(consoleId?: string) { return this.registry.runs.filter(run => !consoleId || run.consoleId === consoleId).map(run => this.get(run.id)); }
+  list(consoleId?: string) { return this.registry.runs.filter(run => !consoleId || run.consoleId === consoleId).map(run => this.get(run.id, Boolean(consoleId))); }
   console(consoleId: string) {
     const slot = this.registry.slots.find(slot => slot.consoleId === consoleId);
     if (!slot) return undefined;

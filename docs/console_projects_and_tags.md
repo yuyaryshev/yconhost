@@ -1,0 +1,85 @@
+# Console folders, tags and inactivity TTL
+
+Folder creation is an owner UI action: **More → New folder…** or **Open
+folder or project** for a mywins source. `create_project` no longer exists
+in MCP. Folder settings over MCP cannot create, rename or recreate a folder;
+editing an existing source entry remains a different operation.
+The UI creation routes require same-origin browser request metadata and JSON.
+This is a local interface boundary, not a new authentication system: a
+program with unrestricted local HTTP access can forge browser headers.
+
+## Creating consoles
+
+`create_console`, `register_console`, `runtime_create_console`,
+`POST /api/consoles` and `POST /api/runtime/consoles` all accept optional
+`project`. Omit it, or send an empty/whitespace-only string, for the built-in
+manual folder **Temp**. A nonempty name must resolve to an existing manual
+folder after trimming, case-insensitively. An unknown name fails before
+creating a slot or starting a process. No fallback and no implicit folder
+registration. Null is not a string and is rejected. Existing folders and
+slots are not migrated, renamed or removed.
+
+Temp is always available on normal startup and cannot be closed or
+repurposed through the folder UI. New Temp consoles are temporary;
+`persistent:true` is rejected. `create_folder_entry` in Temp also produces
+a temporary slot. Outside Temp, MCP shell tools still default to
+`persistent:false` and accept explicit true; Runtime still requires an
+explicit boolean. The UI's quick cmd and ordinary folder-shell shortcuts
+continue to send `project:"Default"`.
+
+**Garden:** the executor and the investigation launcher explicitly use
+`project:"garden-<namespace>"`, `persistent:true` and a stable externalKey.
+Before rolling this change out, the owner must create those exact manual
+folders in the UI for each deployment namespace. Do not omit project for
+Garden: Temp rejects persistence. Existing registered slots stay in place.
+A future restriction beyond Temp should be an owner-controlled policy on
+pre-existing manual folders (allow persistence for dedicated Garden
+folders); a global rejection or an allowlist based on a caller-supplied
+`externalKey` would respectively break Garden or not provide authorization.
+
+**Timeline and Lite:** the Timeline worker requests a temporary slot
+without project. Lite and other one-off callers should also omit project;
+explicit legacy `AGENTS_TEMP` still works where that folder already exists.
+
+## Sliding TTL
+
+The default TTL is four hours (`temporaryConsoles.ttlHours`, owner-configured).
+Latest observed start, input, output or targeted access sets the clock.
+Examples of targeted access: reading the console state, output or screen,
+or polling a particular Runtime run. Listing all consoles or all Runtime
+runs does not keep them alive. Temporary consoles that keep receiving
+activity can live indefinitely, but remain `persistent:false`. A single
+action grants only a new inactivity window. No absolute-age cutoff or
+special grace period for agents or children.
+
+An unobserved, silent process can be stopped and its slot removed at TTL
+even if it is still computing. PID existence/CPU activity are not a
+heartbeat. ConsoleManager handles slots and local sessions; the durable
+TerminalHost enforces the inactivity window independently when no HTTP
+client is attached. Typically removal occurs at the next cleanup scan.
+A global TTL of zero is the existing owner setting disabling the sweep.
+These semantics do not require a terminal-host protocol change.
+
+## Tags
+
+Optional `tags: string[]` on the five creation/registration APIs above.
+Omitted/legacy tags are `[]`. Trim each string, discard empty entries and
+deduplicate exact matches in insertion order. Each tag is one line;
+commas and internal spaces are allowed. No dictionary or tag count cap
+beyond existing request/storage limits. Tags are metadata only, not
+folders, permissions, source fields or leases.
+
+- `list_consoles({project?,tag?})` and `GET /api/consoles?project=Temp&tag=FC`
+  return `tags` on each record. The optional single tag combines with
+  other filters; match after trim is exact and **case-sensitive**.
+  Omitted or blank tag leaves all remaining results.
+- `set_console_tags({id,tags})` and `PUT /api/consoles/:id/tags` with
+  `{tags}` replace the entire list; returns `{tags}`. Use `[]` to clear.
+  Only owned consoles are editable; source files are not changed.
+- WebUI shows tags beside the console, offers a tag selector above the
+  sidebar, and **Edit tags…** in the console row menu.
+- LLM Entry proxy should pass optional project rather than supplying
+  `Agents` or `AGENTS_TEMP`, accept/forward tags on creation, and apply
+  the same single-tag filter before pagination. Compact list rows retain
+  `tags:[]` where old YConsole returned no field. Do not translate a tag
+  into a project name or retry unknown projects without the project.

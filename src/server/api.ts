@@ -8,6 +8,16 @@ import { saveSettings } from "./settings.js";
 import { pinnedActions, pinnedActionRevision } from "../shared/pinnedActions.js";
 import { launchPinnedAction } from "./pinnedActions.js";
 import { installAgentApi } from "./agentApi.js";
+import { isTempProject, TEMP_PROJECT } from "../shared/consoleProjects.js";
+
+const ownerFolderAction: express.RequestHandler = (req, res, next) => {
+  const origin = req.get("origin");
+  if (req.get("sec-fetch-site") !== "same-origin" || !req.is("application/json") || origin && origin !== `${req.protocol}://${req.get("host")}`) {
+    res.status(403).json({ error: "Create folders manually in the YConsole UI" });
+    return;
+  }
+  next();
+};
 
 export function createApp(manager: ConsoleManager, options: { folders?: FolderService; launchPinnedAction?: typeof launchPinnedAction } = {}): express.Express {
   const app = express();
@@ -15,19 +25,21 @@ export function createApp(manager: ConsoleManager, options: { folders?: FolderSe
   app.locals.folders = folders;
   app.use(express.json({ limit: "1mb" }));
   const runtime = installAgentApi(app, manager, folders);
-  const manualConsole = async (body: any, register = false) => {
+  const manualConsole = (body: any, register = false, agent = false) => {
     if (body.pinned_text !== undefined && (typeof body.pinned_text !== "string" || body.pinned_text.length > 65536)) throw new Error("pinned_text must be a string of at most 64 KiB");
-    await folders.ensureManual(body.project ?? "Default");
-    return register ? manager.registerConsole(body) : manager.create(body);
+    const project = folders.manualConsoleProject(body.project, body.persistent);
+    const definition = { ...body, project, persistent: body.persistent ?? !(agent || isTempProject(project)) };
+    return register ? manager.registerConsole(definition) : manager.create(definition);
   };
   const addProject = (body: any) => folders.configure({ ...body, type: body.type ?? "manual" });
 
   app.get("/api/health", (_req, res) => { const ok = manager.runtimeAvailable(); res.status(ok ? 200 : 503).json({ ok, terminalHost: ok }); });
-  app.get("/api/consoles", (req, res) => { res.json({ consoles: manager.list(req.query.project?.toString()) }); });
+  app.get("/api/consoles", route(respond(req => ({ consoles: manager.list(req.query.project?.toString(), req.query.tag as string | undefined) }))));
+  app.put("/api/consoles/:id/tags", route(respond(req => ({ tags: manager.setTags(param(req, "id"), req.body.tags) }))));
   app.get("/api/projects", (_req, res) => { res.json({ projects: manager.listProjects() }); });
-  app.post("/api/projects", route(respond((req) => addProject(req.body))));
+  app.post("/api/projects", ownerFolderAction, route(respond((req) => addProject(req.body))));
   app.get("/api/projects/:project/settings", route(respond((req) => folders.get(param(req, "project")))));
-  app.put("/api/projects/:project/settings", route(respond((req) => folders.configure({ ...req.body, name: folders.get(param(req, "project")).name }))));
+  app.put("/api/projects/:project/settings", route(respond((req) => folders.configure({ ...req.body, name: folders.get(param(req, "project")).name }, "existing"))));
   app.post("/api/projects/:project/list", route(respond((req) => folders.listFolder(param(req, "project"), true))));
   app.get("/api/projects/:project/fields", route(respond((req) => folders.entry(param(req, "project"), undefined, (req.query.operation ?? "create") as "create" | "new"))));
   app.post("/api/projects/:project/entries", route(respond((req) => folders.createEntry(param(req, "project"), req.body.values ?? req.body))));
@@ -45,7 +57,7 @@ export function createApp(manager: ConsoleManager, options: { folders?: FolderSe
     return { settings };
   })));
   app.post("/api/consoles", route(respond((req) => manualConsole(req.body))));
-  app.post("/api/batch", route(respond(async (req) => {
+  app.post("/api/batch", ownerFolderAction, route(respond(async (req) => {
     if (typeof req.body.projectPath !== "string" || !req.body.projectPath) throw new Error("projectPath is required");
     const name = path.basename(path.resolve(req.body.projectPath));
     const previous = new Set(manager.list(name).map((item) => item.id));
@@ -110,18 +122,22 @@ export function createApp(manager: ConsoleManager, options: { folders?: FolderSe
     return operation();
   };
   const configProperties = { name: string, type: { type: "string", enum: ["manual", "my_wins", "scripted"] }, scriptPath: string, projectPath: string, intervalSeconds: { type: "number", minimum: 0, maximum: 86400 }, gatherErrors: boolean, closeRemoves: boolean, confirmed: boolean };
-  const consoleProperties = { name: string, project: { ...string, default: "AGENTS_TEMP", description: "Preferred for one-off agent requests." }, cwd: string, command: string, pinned_text: { ...string, maxLength: 65536, description: "Pinned plain text above the terminal; {{work_dir}} expands to cwd. Windows paths copy on click." }, shell: string, args: { type: "array", items: string }, noRun: boolean, persistent: boolean, ansiParserEnabled: boolean };
+  const tags = { type: "array", items: string };
+  const consoleProperties = { name: string, tags, project: { ...string, default: TEMP_PROJECT, description: "Omit or leave blank for Temp. Otherwise an existing manual folder name is required." }, cwd: string, command: string, pinned_text: { ...string, maxLength: 65536, description: "Pinned plain text above the terminal; {{work_dir}} expands to cwd. Windows paths copy on click." }, shell: string, args: { type: "array", items: string }, noRun: boolean, persistent: boolean, ansiParserEnabled: boolean };
   const descriptors: Array<{ name: string; description: string; properties: object; required?: string[]; run: (args: any) => unknown }> = [
     ...runtime.tools,
-    { name: "list_consoles", description: "List cached console slots without starting or rereading sources.", properties: { project: string }, run: (a) => manager.list(a.project) },
+    { name: "list_consoles", description: "List cached console slots and tags. Optional tag matches exactly, case-sensitively, after trim and combines with project.", properties: { project: string, tag: string }, run: (a) => manager.list(a.project, a.tag) },
+    { name: "set_console_tags", description: "Replace tags on an owned console. Trim values, discard empty and duplicate entries, and match case-sensitively. Use [] to clear. Never changes folders or source files.", properties: { id: string, tags }, required: ["id", "tags"], run: (a) => ({ tags: manager.setTags(a.id, a.tags) }) },
     { name: "list_projects", description: "List folders, including empty folders, types, capabilities and source errors.", properties: {}, run: () => manager.listProjects() },
-    { name: "create_project", description: "Create a folder. manual does not require or write mywins.json. scripted requires a unique absolute local JS path exporting list(context). No processes are started.", properties: configProperties, required: ["name"], run: addProject },
     { name: "get_folder_settings", description: "Read folder type, source path, update interval and capabilities.", properties: { project: string }, required: ["project"], run: (a) => folders.get(a.project) },
-    { name: "update_folder_settings", description: "Update settings. Changing type or source recreates the folder under the same name and stops owned sessions; requires confirmed=true. Never deletes external source files or PM2 processes.", properties: { ...configProperties, project: string }, required: ["project", "type"], run: (a) => folders.configure({ ...a, name: folders.get(a.project).name }) },
+    { name: "update_folder_settings", description: "Update an existing folder without changing its type or source. Creation and source/type changes require the owner UI.", properties: { ...configProperties, project: string }, required: ["project", "type"], run: (a) => folders.configure({ ...a, name: folders.get(a.project).name }, "mcp") },
     { name: "list_folder", description: "Reread the local script and call list(context), reconciling idle slots without launching processes. Retains the last good list on failure.", properties: { project: string }, required: ["project"], run: (a) => folders.listFolder(a.project, true) },
     { name: "get_folder_fields", description: "Read create/edit fields and original values. operation=new reads fields for new_folder_entry (no id). Includes sourceWriteWarning for file-backed folders. Types: string and color. Omitted defineFields defaults to name and description.", properties: { project: string, id: string, operation: { type: "string", enum: ["create", "new"] } }, required: ["project"], run: async (a) => ({ ...await folders.entry(a.project, a.id, a.operation), sourceWriteWarning: folders.sourceWriteWarning(a.project) }) },
     { name: "new_folder_entry", description: "Create a fresh resource through a scripted folder's new(context, values), then list idle slots; requires capabilities.new. Read get_folder_fields(operation=new) first. In codexes, values={name,cwd} creates a real new Codex session ID and saves its resume command to Markdown. Does not start its console or send a model prompt.", properties: { project: string, values }, required: ["project", "values"], run: (a) => folders.newEntry(a.project, a.values) },
-    { name: "create_folder_entry", description: "Create in the folder source using string values, then call list. Only available when the source supports create; never bypasses the source." + sourceWriteAdvice, properties: { project: string, values, confirmSourceWrite: boolean }, required: ["project", "values"], run: (a) => sourceWrite(a.project, a, () => folders.createEntry(a.project, a.values)) },
+    { name: "create_folder_entry", description: "Create an entry in an existing folder; entries in Temp always use the inactivity TTL. Only available when the source supports create." + sourceWriteAdvice, properties: { project: string, values, confirmSourceWrite: boolean }, required: ["project", "values"], run: (a) => {
+      if (a.persistent === true && isTempProject(folders.get(a.project).name)) throw new Error("persistent:true is not allowed in Temp");
+      return sourceWrite(a.project, a, () => folders.createEntry(a.project, a.values));
+    } },
     { name: "update_folder_entry", description: "Edit a source entry via update(original, values), then list. Pass all form values and the revision from get_folder_fields to detect concurrent edits. Preserves console ID/history when update returns its new key. Codex forbids changing name and session_id together." + sourceWriteAdvice, properties: { id: string, values, revision: string, confirmSourceWrite: boolean }, required: ["id", "values"], run: (a) => sourceWrite(manager.get(a.id).project, a, () => folders.updateEntry(a.id, a.values, a.revision)) },
     { name: "delete_folder_entry", description: "Delete/disable an entry in its source, stopping its owned process only after source success. Requires confirmed=true. Codex marks H1 with DELETED; PM2 is readonly." + sourceWriteAdvice, properties: { id: string, confirmed: boolean, confirmSourceWrite: boolean }, required: ["id", "confirmed"], run: (a) => sourceWrite(manager.get(a.id).project, a, async () => { await folders.deleteEntry(a.id, a.confirmed === true); return { ok: true }; }) },
     { name: "get_console_state", description: "Read session status, last input/output timestamps and the last few output lines. tailLines defaults to 8.", properties: { id: string, tailLines: { type: "number" } }, required: ["id"], run: (a) => folders.sessionState(a.id, a.tailLines) },
@@ -129,8 +145,8 @@ export function createApp(manager: ConsoleManager, options: { folders?: FolderSe
     { name: "write_console", description: "Write a Codex/YCodex message. waitForUserConfirmation is a REQUIRED boolean, without a default: missing/invalid is an error BEFORE input; never falls back to raw-write. true inserts an observed draft for human confirmation; false pastes and confirms in ONE server operation, including multiline text. Inspect status: draft/submitted/queued/unconfirmed/error; submitted means observed TUI transcript, not model delivery or command execution. Existing drafts are never appended to or replaced. Unsupported/unready TUIs refuse safely. Never automatically retry uncertain delivery or add a second Enter. Unrelated to approval/sandbox. For shell commands use run_console_command, not this text operation.", properties: { id: string, data: string, waitForUserConfirmation: boolean }, required: ["id", "data", "waitForUserConfirmation"], run: (a) => writeInput(a.id, a) },
     { name: "send_console_command", description: "Send a command line to an existing running console and return immediately without waiting for completion.", properties: { id: string, command: string }, required: ["id", "command"], run: (a) => manager.runCommand(a.id, a.command, { wait: false }) },
     { name: "run_console_command", description: "Run a command line in an existing running console, wait for its completion marker and return captured output and exitCode. timeoutMs defaults to 30000.", properties: { id: string, command: string, timeoutMs: { type: "number" } }, required: ["id", "command"], run: (a) => manager.runCommand(a.id, a.command, { wait: true, timeoutMs: a.timeoutMs }) },
-    { name: "create_console", description: "Create and start a temporary console. Defaults to AGENTS_TEMP, preferred for one-off agent requests. persistent=true retains it; source-controlled folders reject this.", properties: consoleProperties, run: (a) => manualConsole({ ...a, project: a.project ?? "AGENTS_TEMP", persistent: a.persistent === true }) },
-    { name: "register_console", description: "Register an idle temporary slot. Defaults to AGENTS_TEMP, preferred for one-off agent requests. start=true launches; persistent=true retains it. Source-controlled folders reject this.", properties: { ...consoleProperties, start: boolean }, run: (a) => manualConsole({ ...a, project: a.project ?? "AGENTS_TEMP", persistent: a.persistent === true }, true) },
+    { name: "create_console", description: "Create and start a console in Temp (omit/blank project) or an existing manual folder. Unknown folders are rejected, never created. Temp expires by inactivity and rejects persistent:true.", properties: consoleProperties, run: (a) => manualConsole(a, false, true) },
+    { name: "register_console", description: "Register an idle slot in Temp (omit/blank project) or an existing manual folder. Unknown folders are rejected, never created. start=true launches. Temp expires by inactivity and rejects persistent:true.", properties: { ...consoleProperties, start: boolean }, run: (a) => manualConsole(a, true, true) },
     { name: "close_console", description: "Close a console process, not its source entry. Folder policy decides whether its slot remains; external consoles are readonly.", properties: { id: string }, required: ["id"], run: (a) => { runtime.agents.close(a.id); manager.kill(a.id); return "ok"; } },
     { name: "restart_console", description: "Restart an owned console with its latest launch definition.", properties: { id: string }, required: ["id"], run: (a) => manager.restart(a.id) },
     { name: "start_console", description: "Start an idle owned console.", properties: { id: string }, required: ["id"], run: (a) => manager.start(a.id) },

@@ -30,6 +30,7 @@ export class ConsoleStore {
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
       name: record.name,
+      tags: record.tags,
       project: record.project,
       projectPath: record.projectPath,
       cwd: record.cwd,

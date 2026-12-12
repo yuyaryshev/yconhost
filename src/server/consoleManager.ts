@@ -6,6 +6,7 @@ import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import JSON5 from "json5";
 import { compactCardHash, extractCardsFromText, mergeCards } from "./cardExtractor.js";
 import { resolveConsoleBackground } from "../shared/colors.js";
+import { matchesTag, normalizeTags } from "../shared/consoleTags.js";
 import { writeConsoleText, type ConsoleWriteResult } from "./consoleInput.js";
 import type { FolderInfo, FolderItem, FolderCapabilities } from "./folderTypes.js";
 import type { LogStore } from "./logStore.js";
@@ -113,6 +114,7 @@ export class ConsoleManager {
 
   async terminalScreen(id: string): Promise<TerminalScreen> {
     const item = this.requireConsole(id);
+    this.touchAccess(item);
     if (item.session?.snapshot) return item.session.snapshot();
     return { output: this.logs.read(id), cols: this.settings.terminal.cols, rows: this.settings.terminal.rows };
   }
@@ -122,9 +124,19 @@ export class ConsoleManager {
     return () => this.listeners.delete(listener);
   }
 
-  list(project?: string): ConsoleRecord[] {
+  list(project?: string, tag?: string): ConsoleRecord[] {
+    if (tag !== undefined && typeof tag !== "string") throw new Error("tag must be a string");
     const rows = [...this.consoles.values()].map((item) => item.record);
-    return project ? rows.filter((row) => row.project === project) : rows;
+    return project || tag ? rows.filter(row => (!project || row.project === project) && matchesTag(row.tags, tag)) : rows;
+  }
+
+  setTags(id: string, tags: unknown): string[] {
+    const item = this.requireConsole(id, true);
+    if (tags === undefined) throw new Error("tags is required");
+    item.record.tags = normalizeTags(tags);
+    item.record.updatedAt = new Date().toISOString();
+    this.persist();
+    return item.record.tags;
   }
 
   listProjects(): ProjectSummary[] {
@@ -356,6 +368,7 @@ export class ConsoleManager {
       capabilities: this.folders.get((request.project ?? "Default").toLowerCase())?.capabilities,
       name: request.name ?? request.command ?? shell,
       project: request.project ?? "Default",
+      tags: normalizeTags(request.tags),
       projectPath: request.projectPath ? path.resolve(request.projectPath) : undefined,
       cwd,
       command: request.command ?? [shell, ...args].join(" "),
@@ -976,6 +989,7 @@ export class ConsoleManager {
       lastStartedAt: record.lastStartedAt,
       createdAt: record.createdAt,
       name: record.name,
+      tags: record.tags,
       project: record.project,
       projectPath: record.projectPath,
       cwd: record.cwd,
@@ -1133,6 +1147,7 @@ function temporaryConsoleTtlMs(settings: AppSettings): number {
 function lastConsoleActivityTime(record: ConsoleRecord): number {
   // Legacy restores regenerated createdAt; real activity takes precedence over it.
   return Math.max(
+    parseTime(record.lastStartedAt),
     parseTime(record.lastAccessedAt),
     parseTime(record.lastInputAt),
     parseTime(record.lastOutputAt)

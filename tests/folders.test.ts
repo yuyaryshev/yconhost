@@ -396,7 +396,7 @@ describe("Generic folders", () => {
     const removed = await call("delete_folder_entry", { id: record.id, confirmed: true, confirmSourceWrite: true });
     expect(removed.body.result.isError).not.toBe(true);
     expect(JSON.parse(fs.readFileSync(file, "utf8")).wins.Build).toBeUndefined();
-    await call("create_project", { name: "Tasks", type: "manual" });
+    await folders.configure({ name: "Tasks", type: "manual" });
     const temporary = await call("register_console", { project: "Tasks", name: "Temp", cwd: projectPath });
     expect(JSON.parse(temporary.body.result.content[0].text).persistent).toBe(false);
     expect(factory.sessions).toHaveLength(0);

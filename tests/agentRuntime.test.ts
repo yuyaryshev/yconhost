@@ -22,7 +22,7 @@ beforeEach(() => {
   app = createApp(manager); agents = app.locals.agents;
 });
 afterEach(() => { app.locals.control.dispose(); app.locals.folders.dispose(); manager.dispose(); fs.rmSync(directory, { recursive: true, force: true }); });
-async function slot(name = "agent") { return agents.create({ name, cwd: directory, persistent: true, requestId: `create-${name}` }); }
+async function slot(name = "agent") { return agents.create({ name, cwd: directory, project: "Default", persistent: true, requestId: `create-${name}` }); }
 function complete(id: string, index = 0) {
   const run = agents.get(id);
   writeAgentJson(path.join(directory, "agent-runs", id, "state.json"), { ...run, status: "completed", result: "done" });
