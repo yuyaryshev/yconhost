@@ -105,3 +105,11 @@ connection), Timeline, Runtime, and tag persistence across restart.
 Playwright verified tag editing, exact-case filtering and folder creation
 through the same-origin UI, against an isolated build. Production port
 4011 and its terminal host were not updated for this change.
+
+The explicit creation tool passed the YConsole regression suite (268 passed,
+3 opt-in tests skipped). LLM Entry commit `b944357` on `yconsole-project-create`
+passed type checking and 25 focused tests, including its OAuth/OFF gate.
+An isolated end-to-end check confirmed project creation, duplicate rejection,
+and tagged idle console registration only after the project existed. The
+proxy branch was handed to the LLM Entry maintainer for integration; neither
+production service was changed.
