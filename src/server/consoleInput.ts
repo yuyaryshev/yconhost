@@ -58,8 +58,10 @@ export function matchesDraft(draft: string, text: string): boolean {
   const characters = [...text];
   const marker = `[Pasted Content ${characters.length} chars]`;
   const shown = draft.trim();
-  // Some YCodex redraws leave the first pasted glyph before the collapsed token.
-  return characters.length > 1000 && (shown === marker || shown === characters[0] + marker);
+  // ConPTY can deliver the first glyph separately. YCodex then collapses only
+  // the remaining text; other redraws show the glyph with the full-size token.
+  return characters.length > 1000 && (shown === marker || shown === characters[0] + marker
+    || shown === `${characters[0]}[Pasted Content ${characters.length - 1} chars]`);
 }
 
 function showsUserMessage(history: string, text: string): boolean {

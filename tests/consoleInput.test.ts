@@ -60,14 +60,14 @@ it("does not confirm a draft that changed during the paste-burst cooldown", asyn
   expect(result).toMatchObject({ status: "unconfirmed", submitKeySent: false }); expect(writes).toHaveLength(1);
 });
 
-it.each(["", "\u0417"])("sends a collapsed 1205-character paste once, including a duplicated leading redraw glyph %j", async prefix => {
+it.each(["[Pasted Content 1205 chars]", "\u0417[Pasted Content 1205 chars]", "\u0417[Pasted Content 1204 chars]"])("sends a collapsed 1205-character paste once: %j", async draft => {
   const text = "\u0417" + "a".repeat(1204);
-  const draft = prefix + "[Pasted Content 1205 chars]";
+  const history = "\u203a " + [...text].join("").match(/.{1,90}/gu)!.join("\r\n  ");
   const writes: string[] = [];
   const result = await writeConsoleText({ data: text, waitForUserConfirmation: false, codex: true,
-    read: async () => writes.length === 2 ? screen("", "Queued follow-up inputs\r\n  -> " + text.slice(0, 75)) : screen(writes.length ? draft : ""),
+    read: async () => writes.length === 2 ? screen("", history) : screen(writes.length ? draft : ""),
     write: async data => { writes.push(data); }, timeoutMs: 50 });
-  expect(result.submitKeySent).toBe(true);
+  expect(result).toMatchObject({ status: "submitted", submitKeySent: true });
   expect(writes).toEqual([`\x1b[200~${text}\x1b[201~`, "\r"]);
 });
 
