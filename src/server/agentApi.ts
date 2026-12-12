@@ -3,11 +3,14 @@ import type { ConsoleManager } from "./consoleManager.js";
 import type { FolderService } from "./folderService.js";
 import { AgentRuntime } from "./agentRuntime.js";
 import { ExternalControl } from "./externalControl.js";
+import { runtimeSessionTimeline } from "./sessionTimeline.js";
+import { TimelineError } from "./timelineSource.js";
 
 export interface RuntimeTool { name: string; description: string; properties: object; required?: string[]; run: (args: any) => unknown }
 
 export function installAgentApi(app: express.Express, manager: ConsoleManager, folders: FolderService) {
   const agents = new AgentRuntime(manager, folders);
+  const timeline = runtimeSessionTimeline(agents, manager);
   const control = new ExternalControl(manager, Date.now, id => { const slot = agents.console(id); return Boolean(slot?.run && !slot.closedAt && slot.run.status === "completed"); });
   app.locals.agents = agents; app.locals.control = control;
   const route = (handler: (req: express.Request) => unknown): express.RequestHandler => async (req, res) => {
@@ -29,6 +32,13 @@ export function installAgentApi(app: express.Express, manager: ConsoleManager, f
   app.post("/api/runtime/sessions", route(req => agents.importSession(req.body.selection, req.body.nativeSessionId)));
   app.post("/api/runtime/sessions/:id/rename", route(req => agents.renameSession(id(req), req.body.name)));
   app.get("/api/runtime/operations/:id", route(req => agents.operation(id(req))));
+  app.post("/api/runtime/session-timeline", async (req, res) => {
+    try { res.json(await timeline.get(req.body?.sessionId)); }
+    catch (error) {
+      const failure = error instanceof TimelineError ? error : new TimelineError(500, "TIMELINE_FAILED", "Could not read or save the session timeline");
+      res.status(failure.status).json({ error: failure.packet() });
+    }
+  });
   app.get("/api/consoles/:id/control", route(req => control.get(id(req))));
   app.post("/api/consoles/:id/control", route(req => control.acquire(id(req), req.body.runId, req.body.serviceId, req.body.panel)));
   app.put("/api/consoles/:id/control", route(req => control.update(id(req), req.body.runId, req.body.controlId, req.body.panel)));
@@ -47,6 +57,13 @@ export function installAgentApi(app: express.Express, manager: ConsoleManager, f
     { name: "runtime_events", description: "Read structured LLM events after a numeric cursor. No raw terminal/user-input stream; does not depend on an open browser.", properties: { runId: string, after: { type: "integer", minimum: 0 } }, required: ["runId"], run: a => agents.events(a.runId, a.after ?? 0) },
     { name: "runtime_operation", description: "Reconcile the outcome of a previous requestId instead of blindly starting or sending it again.", properties: { requestId: string }, required: ["requestId"], run: a => agents.operation(a.requestId) },
     { name: "runtime_sessions", description: "List provider/account session references and exact native IDs where supported. No credentials or invented remote HTTP sessions.", properties: {}, run: () => ({ sessions: agents.sessions() }) },
+    { name: "session_timeline", description: "Read an on-demand timeline of an existing native Codex/YCodex or Claude session UUID. Cold/changed evidence can invoke YCodex through Runtime; an unchanged snapshot is returned from cache. No input is sent to the target session. Allow up to 120 seconds; do not automatically retry a lost response.", properties: { sessionId: { type: "string", format: "uuid" } }, required: ["sessionId"], run: async a => {
+      try { return await timeline.get(a.sessionId); }
+      catch (error) {
+        const failure = error instanceof TimelineError ? error : new TimelineError(500, "TIMELINE_FAILED", "Could not read or save the session timeline");
+        throw new Error(JSON.stringify({ error: failure.packet() }));
+      }
+    } },
     { name: "runtime_rename_session", description: "Rename the exact sessionRef in its original provider/account/home without inference or console restart. name is a single line up to 200 characters. Returns renamed/supported/message plus exact identity; Codex uses native metadata RPC with readback. Claude/HTTP explicitly return unsupported; Claude alias remains available on launch.", properties: { sessionRef: string, name: { ...string, minLength: 1, maxLength: 200 } }, required: ["sessionRef", "name"], run: a => agents.renameSession(a.sessionRef, a.name) },
     { name: "runtime_import_session", description: "Register a reference to an exact existing native CLI session in the selected profile, without inference or a new process. Provider validates existence when resuming. HTTP providers do not support native session import.", properties: { selection: object, nativeSessionId: string }, required: ["selection", "nativeSessionId"], run: a => agents.importSession(a.selection, a.nativeSessionId) },
     { name: "runtime_input", description: "Submit the next input to a finished single-shot run, resuming the exact CLI session where supported. Active single-shot runs reject live input explicitly. Does not create Garden CHAT or task state.", properties: { runId: string, input: { type: ["string", "object"] }, requestId: string }, required: ["runId", "input", "requestId"], run: a => agents.input(a.runId, a.input, a.requestId) },

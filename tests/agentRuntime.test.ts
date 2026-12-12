@@ -12,6 +12,7 @@ import { LogStore } from "../src/server/logStore.js";
 import { createApp } from "../src/server/api.js";
 import type { AgentRuntime } from "../src/server/agentRuntime.js";
 import { writeAgentJson } from "../src/server/agentFiles.js";
+import { hash } from "../src/server/timelineSource.js";
 
 let directory: string, manager: ConsoleManager, factory: FakeTerminalFactory, app: ReturnType<typeof createApp>, agents: AgentRuntime;
 beforeEach(() => {
@@ -28,6 +29,28 @@ function complete(id: string, index = 0) {
   writeAgentJson(path.join(directory, "agent-runs", id, "session.json"), { nativeSessionId: "11111111-2222-3333-4444-555555555555" });
   factory.sessions[index].kill();
 }
+
+it("exposes identical cached timeline results over HTTP and MCP and rejects unknown IDs", async () => {
+  const sessionId = "01a2686c-6a38-7ed1-ac38-c63321d88c85";
+  const config = agents.catalog.get();
+  const home = path.join(directory, "timeline-home");
+  config.accounts = config.accounts.map(account => account.home ? { ...account, home } : account);
+  agents.catalog.save(config);
+  const file = path.join(home, "sessions", `rollout-test-${sessionId}.jsonl`);
+  const data = Buffer.from('{"timestamp":"2026-12-12T00:00:00Z","type":"event_msg","payload":{"type":"task_started"}}\n');
+  fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data);
+  const cached = { schemaVersion: 1, provider: "codex", sessionId, startedAt: "2026-12-12T00:00:00.000Z",
+    source: { sizeBytes: data.length, processedBytes: data.length, mtimeMs: fs.statSync(file).mtimeMs, sha256: hash(data), processedSha256: hash(data) },
+    intervals: [{ startMs: 0, endMs: 0, title: "Start", open: true }] };
+  fs.writeFileSync(file + ".timeline.json", JSON.stringify(cached));
+  const api = await request(app).post("/api/runtime/session-timeline").send({ sessionId }).expect(200);
+  const mcp = await request(app).post("/mcp").send({ method: "tools/call", params: { name: "session_timeline", arguments: { sessionId } } }).expect(200);
+  expect(api.body).toEqual(cached);
+  expect(JSON.parse(mcp.body.result.content[0].text)).toEqual(cached);
+  await request(app).post("/api/runtime/session-timeline").send({ sessionId: "../../config" }).expect(400);
+  await request(app).post("/api/runtime/session-timeline").send({ sessionId: "01a2686c-6a38-7ed1-ac38-c63321d88c86" }).expect(404);
+  expect(factory.sessions).toHaveLength(0);
+});
 
 it("freezes phase MCP at Runtime start and refuses incomplete Mimic before spawning", async () => {
   const rec = await slot("phase");

@@ -20,6 +20,7 @@ export interface ProviderRequest {
   phaseMcp?: PhaseMcpConfig;
   manifestFile?: string;
   recordingFile?: string;
+  purpose?: "timeline";
   resume: boolean;
 }
 export interface ProviderResult { text: string; nativeSessionId?: string; usage?: Record<string, unknown> }
@@ -194,7 +195,9 @@ async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: Abo
   const args = [...(request.account.args ?? []), ...(appServer ? (mimic ? ["--recording", request.recordingFile!, "app-server"] : ["app-server", "--listen", "stdio://"]) : claude ? ["--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--dangerously-skip-permissions", "--model", request.selection.model,
     ...(mcpConfigFile ? ["--mcp-config", mcpConfigFile] : []), ...(request.instructions ? ["--append-system-prompt", request.instructions] : []), ...(request.alias ? ["--name", request.alias] : []),
     ...(request.selection.reasoningEffort ? ["--effort", request.selection.reasoningEffort === "minimal" ? "low" : request.selection.reasoningEffort] : []), ...(request.resume ? ["--resume", nativeId!] : ["--session-id", nativeId!])] :
-    ["exec", ...(request.resume ? ["resume", nativeId!] : ["--skip-git-repo-check", "-C", request.cwd]), "--dangerously-bypass-approvals-and-sandbox", "--json", "-m", request.selection.model,
+    ["exec", ...(request.resume ? ["resume", nativeId!] : ["--skip-git-repo-check", "-C", request.cwd]),
+      ...(request.purpose === "timeline" ? ["--ephemeral", "--ignore-user-config", "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "code_mode", "--disable", "apps", "--disable", "plugins", "-c", 'web_search="disabled"', "-c", 'approval_policy="never"'] : ["--dangerously-bypass-approvals-and-sandbox"]),
+      "--json", "-m", request.selection.model,
       ...(request.selection.reasoningEffort ? ["-c", `model_reasoning_effort="${request.selection.reasoningEffort}"`] : []),
       ...(request.instructions ? ["-c", `developer_instructions=${JSON.stringify(request.instructions)}`] : []), "-"])];
   let executable = request.account.executable || (claude ? "claude" : "ycodex");

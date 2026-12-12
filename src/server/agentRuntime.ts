@@ -75,9 +75,9 @@ export class AgentRuntime {
     });
   }
 
-  start(consoleId: string, launch: AgentLaunch, requestId: string) {
+  start(consoleId: string, launch: AgentLaunch, requestId: string, purpose?: "timeline") {
     return this.serial(async () => {
-      const key = signature(["start", consoleId, launch]);
+      const key = signature(purpose ? ["start", consoleId, launch, purpose] : ["start", consoleId, launch]);
       const before = this.previous(requestId, key);
       if (before) return this.get(before.runId!);
       const slot = this.slot(consoleId);
@@ -114,7 +114,7 @@ export class AgentRuntime {
       const id = crypto.randomUUID();
       const run: AgentRun = { id, consoleId, requestId, selection, sessionRef: session.id, status: "starting", startedAt: new Date().toISOString() };
       const directory = this.directory(id);
-      writeAgentJson(path.join(directory, "launch.json"), { run, provider: { selection, account, cwd: record.cwd, input: launch.input, nativeSessionId: session.nativeSessionId, alias: launch.alias, instructions: launch.instructions, mcpConfigFile: phase ? undefined : mcpConfigFile, phaseMcp, manifestFile, recordingFile, resume: Boolean(launch.sessionRef) } });
+      writeAgentJson(path.join(directory, "launch.json"), { run, provider: { selection, account, cwd: record.cwd, input: launch.input, nativeSessionId: session.nativeSessionId, alias: launch.alias, instructions: launch.instructions, mcpConfigFile: phase ? undefined : mcpConfigFile, phaseMcp, manifestFile, recordingFile, resume: Boolean(launch.sessionRef), purpose } });
       writeAgentJson(path.join(directory, "state.json"), run);
       session.runIds.push(id); this.registry.runs.push({ id, consoleId });
       this.registry.operations.push({ requestId, signature: key, kind: "start", consoleId, runId: id });
