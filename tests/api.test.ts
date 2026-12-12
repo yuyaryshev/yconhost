@@ -461,7 +461,7 @@ describe("HTTP API", () => {
     expect(manager.list("Default")).toHaveLength(2);
   });
 
-  it("refuses all agent folder creation and refuses persistent Temp slots before starting processes", async () => {
+  it("rejects implicit folder creation and refuses persistent Temp slots before starting processes", async () => {
     const call = (name: string, args: object) => request(app).post("/mcp").send({ method: "tools/call", params: { name, arguments: args } }).expect(200);
     const before = manager.listProjects().map(p => p.name);
     const refused = (response: Awaited<ReturnType<typeof call>>) => expect(response.body.result.isError).toBe(true);
@@ -492,6 +492,43 @@ describe("HTTP API", () => {
     const garden = await request(app).post("/api/runtime/consoles").send({ name: "Garden agent", cwd: dir, project: "garden-test", requestId: "garden-test-agent-1-create", externalKey: "garden-test-agent-1", persistent: true }).expect(200);
     expect(garden.body).toMatchObject({ project: "garden-test", status: "idle", persistent: true, tags: [] });
     expect(manager.cleanupTemporaryConsoles(new Date(Date.now() + 5 * 3600000))).not.toContain(garden.body.id);
+  });
+
+  it("creates an empty manual folder only through the explicit MCP tool and preserves it across restart", async () => {
+    const toolName = "yconsole_project_create";
+    const call = (args: object) => request(app).post("/mcp")
+      .send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: toolName, arguments: args } }).expect(200);
+    const tools = await request(app).post("/mcp").send({ method: "tools/list" }).expect(200);
+    const tool = tools.body.result.tools.find((item: { name: string }) => item.name === toolName);
+    expect(tool.description).toContain("MUST NOT call this tool without a direct instruction from the owner to create this specific named folder");
+    expect(tool.description).toContain("A general task, a missing folder, or a Garden requirement is not permission");
+    expect(tool.inputSchema.required).toEqual(["name"]);
+
+    const before = manager.listProjects();
+    for (const args of [{}, { name: "  " }, { name: 123 }, { name: " temp " }, { name: "DEFAULT" }]) {
+      expect((await call(args)).body.result.isError).toBe(true);
+    }
+    expect(manager.listProjects()).toEqual(before);
+
+    const results = await Promise.all([call({ name: " garden-authorized " }), call({ name: "GARDEN-AUTHORIZED" })]);
+    const created = results.map(response => response.body.result).filter(result => !result.isError);
+    expect(created).toHaveLength(1);
+    const folder = JSON.parse(created[0].content[0].text);
+    expect(folder).toMatchObject({ id: expect.any(String), type: "manual", name: expect.stringMatching(/^garden-authorized$/i) });
+    expect(results.find(response => response.body.result.isError)?.body.result.content[0].text).toMatch(/already exists/);
+    expect(manager.listProjects()).toContainEqual(expect.objectContaining({ id: folder.id, name: folder.name, consoleCount: 0 }));
+    expect(factory.sessions).toHaveLength(0);
+
+    const settings = testSettings(dir);
+    const restored = new ConsoleManager(settings, new LogStore(settings), new FakeTerminalFactory());
+    const restoredApp = createApp(restored);
+    try {
+      expect(restoredApp.locals.folders.get(folder.name)).toMatchObject({ id: folder.id, name: folder.name, type: "manual" });
+      const response = await request(restoredApp).post("/api/runtime/consoles").send({
+        requestId: "explicit-folder-test", name: "Garden test", cwd: dir, persistent: true, project: "garden-authorized"
+      }).expect(200);
+      expect(response.body).toMatchObject({ project: folder.name, status: "idle", persistent: true });
+    } finally { restoredApp.locals.control.dispose(); restoredApp.locals.folders.dispose(); restored.dispose(); }
   });
 
   it("normalizes tags, composes exact filters, and retains tag edits across restart and old definitions", async () => {

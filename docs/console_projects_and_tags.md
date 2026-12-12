@@ -1,9 +1,18 @@
 # Console folders, tags and inactivity TTL
 
-Folder creation is an owner UI action: **More → New folder…** or **Open
-folder or project** for a mywins source. `create_project` no longer exists
-in MCP. Folder settings over MCP cannot create, rename or recreate a folder;
-editing an existing source entry remains a different operation.
+The owner can create folders via **More → New folder…** or **Open folder or
+project** for a mywins source. The explicit `yconsole_project_create({name})`
+MCP tool (also available through LLM Entry) creates an empty manual folder
+and returns its `FolderInfo`, including `id`, `name` and `type`. It trims the
+name and rejects blank or existing names (case-insensitive), including the
+built-in `Temp` and `Default`. It does not register or start consoles.
+
+Agents must not call this tool without a direct instruction from the owner to
+create the specific named folder. A general task, a missing folder, or a
+Garden requirement is not permission. This instruction is a documented
+caller policy, not proof of identity. The former `create_project` remains
+unavailable. Folder settings over MCP cannot create, rename or recreate a
+folder; editing an existing source entry remains a different operation.
 The UI creation routes require same-origin browser request metadata and JSON.
 This is a local interface boundary, not a new authentication system: a
 program with unrestricted local HTTP access can forge browser headers.
@@ -29,9 +38,11 @@ continue to send `project:"Default"`.
 
 **Garden:** the executor and the investigation launcher explicitly use
 `project:"garden-<namespace>"`, `persistent:true` and a stable externalKey.
-Before rolling this change out, the owner must create those exact manual
-folders in the UI for each deployment namespace. Do not omit project for
-Garden: Temp rejects persistence. Existing registered slots stay in place.
+Before rolling this change out, those exact manual folders must exist for each
+deployment namespace. The owner can create them in the UI or directly instruct
+an agent to create each named folder; the deployment alone is not permission.
+Do not omit project for Garden: Temp rejects persistence. Existing registered
+slots stay in place.
 A future restriction beyond Temp should be an owner-controlled policy on
 pre-existing manual folders (allow persistence for dedicated Garden
 folders); a global rejection or an allowlist based on a caller-supplied

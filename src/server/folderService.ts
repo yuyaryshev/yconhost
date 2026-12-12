@@ -20,6 +20,7 @@ const manualFields: FolderField[] = [...defaultFolderFields,
 const mywinsFields: FolderField[] = [...manualFields, { name: "no_run", label: "no_run (true/false)", type: "string" }, { name: "ansiParserEnabled", label: "ANSI parser (true/false)", type: "string" }];
 
 interface State { info: FolderInfo; runner?: FolderRunner; queue: Promise<unknown>; timer?: ReturnType<typeof setTimeout> }
+type ConfigureMode = "owner" | "existing" | "mcp" | "create";
 
 export class FolderService {
   private readonly states = new Map<string, State>();
@@ -58,18 +59,23 @@ export class FolderService {
     await Promise.all(this.list().map((folder) => this.listFolder(folder.id).catch(() => undefined)));
   }
 
-  async configure(config: FolderConfig, mode: "owner" | "existing" | "mcp" = "owner"): Promise<FolderInfo> {
+  createManual(name: string): Promise<FolderInfo> {
+    return this.configure({ name, type: "manual" }, "create");
+  }
+
+  async configure(config: FolderConfig, mode: ConfigureMode = "owner"): Promise<FolderInfo> {
     const next = this.configurationQueue.catch(() => undefined).then(() => this.configureNow(config, mode));
     this.configurationQueue = next.catch(() => undefined);
     return next;
   }
 
-  private async configureNow(config: FolderConfig, mode: "owner" | "existing" | "mcp"): Promise<FolderInfo> {
+  private async configureNow(config: FolderConfig, mode: ConfigureMode): Promise<FolderInfo> {
     if (this.disposed) throw new Error("Folder service stopped");
     for (const key of ["gatherErrors", "closeRemoves", "confirmed"] as const) if (config[key] !== undefined && typeof config[key] !== "boolean") throw new Error(`${key} must be a boolean`);
     if (typeof config.name !== "string" || !config.name.trim()) throw new Error("Folder name is required");
     const existing = this.states.get(config.name.trim().toLowerCase());
-    if (mode !== "owner" && !existing) throw new Error("Folder not found; create it manually in YConsole");
+    if (mode === "create" && existing) throw new Error(`Folder "${existing.info.name}" already exists`);
+    if ((mode === "existing" || mode === "mcp") && !existing) throw new Error("Folder not found; this operation does not create folders");
     if (config.id && existing?.info.id !== config.id) throw new Error("Folder identity mismatch");
     const info: FolderInfo = { ...existing?.info, ...config, name: existing?.info.name ?? config.name.trim(), id: existing?.info.id ?? crypto.randomUUID(),
       intervalSeconds: config.intervalSeconds ?? existing?.info.intervalSeconds ?? 60,
@@ -254,7 +260,7 @@ export class FolderService {
     if (project !== undefined && typeof project !== "string") throw new Error("project must be a string when supplied");
     const name = (project as string | undefined)?.trim() || TEMP_PROJECT;
     const state = this.states.get(name.toLowerCase());
-    if (!state) throw new Error(`Folder "${name}" not found; create it manually in YConsole or omit project to use Temp`);
+    if (!state) throw new Error(`Folder "${name}" not found; use an existing manual folder or omit project to use Temp`);
     if (persistent !== undefined && typeof persistent !== "boolean") throw new Error("persistent must be a boolean");
     if (isTempProject(state.info.name) && persistent === true) throw new Error("persistent:true is not allowed in Temp");
     if (state.info.type !== "manual") throw new Error(this.sourceWriteWarning(name) ?? "Use create_folder_entry for source-controlled folders; omit project to use Temp");
