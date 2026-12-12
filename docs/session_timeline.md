@@ -79,3 +79,32 @@ supported effort and is explicit. No Fast/priority tier, effort upgrade or
 model fallback. Ephemeral exec uses read-only sandbox, no approvals or
 user config, disabled shell/code-mode/apps/plugins/web access, and a clean
 temporary cwd. No native session log is created for this analyzer.
+
+## Production Verification
+
+2026-12-12, 08:07 MSK: deployed `7673f11` to 4011. The first hot-update
+rolled back when an old HTTP fork was still answering 4011. PM2 logs showed
+EADDRINUSE and pre-existing Windows EPERM on replacement of console state.
+The successful retry stopped only the HTTP app, released its verified
+orphan HTTP listener and started the app again under the existing PM2 entry.
+HTTP PID 41492 is serving the new API; terminal-host PID 25496 and all 22
+existing live console PID/runId pairs were preserved. The HTTP fix avoids
+partial state writes during load and retries transient atomic rename locks.
+No PM2 recovery or startup settings were changed.
+
+Production cold analysis of `01a2686c-6a38-7ed1-ac38-c63321d88c85` returned
+8 intervals in 20.7 seconds. One explicit append request took 7.2 seconds
+and passed just 3 new evidence records with the prior 8 intervals. The
+source prefix and both SHA-256 fields matched the file; only the sidecar
+was written. The active source advanced during the requests, so production
+did not re-invoke it to try for a cache hit. An isolated durable-Runtime
+integration test verified the cache hit via MCP with no second worker and
+identical HTTP/MCP payloads. Unit tests cover rewritten/truncated logs,
+partial rows, concurrent requests, and exclusion of hidden reasoning.
+
+Final regression: 263 passed, 3 unrelated opt-in native tests skipped, 37
+files; TypeScript and Vite builds passed. Artifacts:
+`data/session-timeline-verification/final-suite.json` and
+`data/deploy-backups/agent-runtime-2026-12-12T05-06-35-251Z` result and smoke
+reports. The exact deployed contract and verification were sent to the
+LLM Entry agent via its YConsole terminal. No LLM Entry service was restarted.
