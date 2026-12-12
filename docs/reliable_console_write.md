@@ -144,6 +144,15 @@ exactly one canonical native UserMessage. Both temporary slots/process trees
 were removed afterward, and the mock HTTP server was closed. User profiles,
 existing tasks, source folders and Symcode consoles were not manipulated.
 
+2026-12-12: fixed YCodex's collapsed paste when ConPTY delivers the first
+glyph separately. For a known empty composer, match the requested leading
+glyph followed by a placeholder whose count covers the whole paste or its
+remaining text. Unrelated or pre-existing text still refuses submission.
+Recheck the unchanged draft and send Enter only once. The 1205-character
+case reproduced with a 1204-character token and passed with one exact
+native UserMessage after the fix. Deployed in `84b10b9`; a fresh production
+1205-character smoke also committed once.
+
 Backup/audit: `data/deploy-backups/agent-runtime-2026-12-11T16-19-29-184Z`
 contains before/after inventories, manifest/result.json, shell smoke.json and
 text-smoke.json. Rollback restores only its old HTTP/UI files, NEVER saved

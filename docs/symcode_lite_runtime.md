@@ -60,3 +60,24 @@ Unscoped Codex still uses the existing exec JSONL contract; Claude is unchanged.
 Mimic requests no model inference, has no native session to resume and
 implements one replay turn per run. No raw JSON-RPC tunnel, live steering,
 recording construction or Lite planner behavior is implemented here.
+
+## Verification And Deployment
+
+2026-12-12: 255 tests in 35 files passed with all native cases enabled.
+The installed YCodex wrapper used a new profile, a real fixture MCP and a
+loopback Responses mock; the inherited MCP did not start and config.toml
+was unchanged. The actual compiled Lite Mimic from the experiment worktree
+replayed a small isolated recording and rejected a mismatching prompt.
+Worker tests cover stop and event persistence through both Windows backends.
+The full Lite experiment was not re-run or edited. Its current app-server
+bridge was checked read-only; switching that client to these Runtime calls
+is separate from the YConsole release.
+
+Source `84b10b9` hot-updated on 4011 at 07:29 MSK. Only HTTP/UI restarted
+(16672 -> 38744); terminal-host remained PID 25496. All 21 live consoles,
+including the Lite agent (PID 44548), retained PID/runId. Runtime account
+configuration was byte-identical to the backup; Mimic is advertised but
+requires an operator-configured executable before production replay.
+Live shell and isolated YCodex text smokes passed, including a 1205-character
+multiline message committed once. No real LLM inference was used in tests.
+Backup and evidence: `data/deploy-backups/agent-runtime-2026-12-12T04-28-22-777Z`.
