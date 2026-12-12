@@ -8,6 +8,18 @@ function parseArray<T>(text: string): T[] {
   return value as T[];
 }
 
+export function replaceJsonFile(temporary: string, file: string): void {
+  const waits = [20, 40, 80, 160, 250];
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(temporary, file); return; }
+    catch (error) {
+      // Brief sharing violations on Windows must not truncate saved state.
+      if (process.platform !== "win32" || i === waits.length || !["EPERM", "EBUSY", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waits[i]);
+    }
+  }
+}
+
 function atomicWrite(file: string, text: string): void {
   const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${crypto.randomUUID()}.tmp`);
   let fd: number | undefined;
@@ -17,7 +29,7 @@ function atomicWrite(file: string, text: string): void {
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = undefined;
-    fs.renameSync(temporary, file);
+    replaceJsonFile(temporary, file);
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
     if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
@@ -52,7 +64,9 @@ export function writeJsonArray(file: string, rows: readonly unknown[]): void {
   // Preserve the previous valid state before replacing it; never truncate the live file.
   if (fs.existsSync(file)) {
     readJsonArray(file);
-    atomicWrite(backup, fs.readFileSync(file, "utf8"));
+    const previous = fs.readFileSync(file, "utf8");
+    if (previous === text) return;
+    atomicWrite(backup, previous);
   } else if (!fs.existsSync(backup)) {
     atomicWrite(backup, text);
   }

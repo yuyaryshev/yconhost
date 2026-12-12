@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { replaceJsonFile } from "./jsonStore.js";
 
 export function writeAgentJson(file: string, value: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -10,7 +11,7 @@ export function writeAgentJson(file: string, value: unknown): void {
     fd = fs.openSync(temporary, "wx", 0o600);
     fs.writeFileSync(fd, JSON.stringify(value, null, 2) + "\n");
     fs.fsyncSync(fd); fs.closeSync(fd); fd = undefined;
-    fs.renameSync(temporary, file);
+    replaceJsonFile(temporary, file);
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
     fs.rmSync(temporary, { force: true });

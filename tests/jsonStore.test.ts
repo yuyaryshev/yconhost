@@ -63,3 +63,25 @@ it("does not truncate the current state when a replacement fails", () => {
   expect(readJsonArray(`${file}.bak`)).toEqual(["Saved"]);
   expect(fs.readdirSync(directory).some((name) => name.endsWith(".tmp"))).toBe(false);
 });
+
+it("does not replace a matching snapshot or its previous backup", () => {
+  writeJsonArray(file, ["old"]);
+  writeJsonArray(file, ["new"]);
+  const rename = vi.spyOn(fs, "renameSync");
+  writeJsonArray(file, ["new"]);
+  expect(rename).not.toHaveBeenCalled();
+  expect(readJsonArray(`${file}.bak`)).toEqual(["old"]);
+});
+
+it.runIf(process.platform === "win32")("retries a transient rename sharing violation without replacing live state in place", () => {
+  writeJsonArray(file, ["old"]);
+  const rename = fs.renameSync;
+  let calls = 0;
+  vi.spyOn(fs, "renameSync").mockImplementation((source, target) => {
+    if (target === file && ++calls === 1) throw Object.assign(new Error("busy"), { code: "EPERM" });
+    rename(source, target);
+  });
+  writeJsonArray(file, ["new"]);
+  expect(calls).toBe(2);
+  expect(readJsonArray(file)).toEqual(["new"]);
+});

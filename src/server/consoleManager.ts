@@ -52,7 +52,7 @@ export class ConsoleManager {
       if (typeof project.gatherErrors === "boolean") this.projectGatherErrors.set(project.name.toLowerCase(), project.gatherErrors);
     }
     for (const definition of this.store?.load() ?? []) {
-      this.createManaged(definition, false);
+      this.createManaged(definition, false, false);
     }
     if (!terminalFactory.ownsLogs) this.cleanupTemporaryConsoles();
     this.startTemporaryCleanup();
@@ -337,7 +337,7 @@ export class ConsoleManager {
     return item.record;
   }
 
-  private createManaged(request: ConsoleCreateRequest, startProcess: boolean): ConsoleRecord {
+  private createManaged(request: ConsoleCreateRequest, startProcess: boolean, save = true): ConsoleRecord {
     const id = request.id ?? crypto.randomUUID();
     const cwd = path.resolve(request.cwd ?? process.cwd());
     const shell = request.shell ?? this.settings.defaultShell;
@@ -393,7 +393,7 @@ export class ConsoleManager {
     if (tail) mirror?.write(tail);
     this.refreshCards(managed);
     this.consoles.set(id, managed);
-    this.persist();
+    if (save) this.persist();
 
     if (startProcess) {
       try {
@@ -957,7 +957,8 @@ export class ConsoleManager {
     if (this.persistTimer) return;
     this.persistTimer = setTimeout(() => {
       this.persistTimer = undefined;
-      this.store?.save(this.list());
+      try { this.store?.save(this.list()); }
+      catch (error) { console.error("[yconhost] Deferred console state save failed:", error); }
     }, 500);
   }
 
