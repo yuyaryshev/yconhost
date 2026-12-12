@@ -4,8 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import type { AgentAccount, ModelSelection } from "../shared/agentRuntime.js";
+import type { AgentAccount, ModelSelection, PhaseMcpConfig } from "../shared/agentRuntime.js";
 import { writeAgentJson } from "./agentFiles.js";
+import { runAppServer } from "./agentAppServer.js";
 
 export interface ProviderRequest {
   selection: ModelSelection;
@@ -16,6 +17,9 @@ export interface ProviderRequest {
   alias?: string;
   instructions?: string;
   mcpConfigFile?: string;
+  phaseMcp?: PhaseMcpConfig;
+  manifestFile?: string;
+  recordingFile?: string;
   resume: boolean;
 }
 export interface ProviderResult { text: string; nativeSessionId?: string; usage?: Record<string, unknown> }
@@ -58,7 +62,7 @@ export async function runProvider(request: ProviderRequest, publish: ProviderEmi
   const emit: ProviderEmit = (type, data) => publish(type, JSON.parse(redactAgentText(JSON.stringify(data ?? null), secrets)));
   const safeResult = (result: ProviderResult): ProviderResult => JSON.parse(redactAgentText(JSON.stringify(result), secrets));
   try {
-    if (request.selection.provider === "codex" || request.selection.provider === "claude") return safeResult(await runCli(request, emit, signal));
+    if (["codex", "claude", "mimic"].includes(request.selection.provider)) return safeResult(await runCli(request, emit, signal));
     if (request.resume) throw new Error("This provider does not support remote session resume");
     if (request.selection.provider === "ollama") {
       if (typeof request.input !== "string") throw new Error("Ollama input must be text");
@@ -182,17 +186,25 @@ export function agentAccountEnvironment(account: AgentAccount): NodeJS.ProcessEn
 async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: AbortSignal): Promise<ProviderResult> {
   if (typeof request.input !== "string") throw new Error("CLI input must be text");
   const claude = request.selection.provider === "claude";
+  const mimic = request.selection.provider === "mimic";
+  const appServer = mimic || Boolean(request.phaseMcp);
   const nativeId = request.nativeSessionId || (claude ? crypto.randomUUID() : undefined);
   const mcpConfigFile = request.mcpConfigFile || request.account.mcpConfigFile;
-  if (mcpConfigFile && (!claude || !path.isAbsolute(mcpConfigFile) || !fs.statSync(mcpConfigFile).isFile())) throw new Error("Claude MCP config must be an existing absolute file; Codex reads its profile config.toml");
-  const args = [...(request.account.args ?? []), ...(claude ? ["--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--dangerously-skip-permissions", "--model", request.selection.model,
+  if (mcpConfigFile && (!claude || !path.isAbsolute(mcpConfigFile) || !fs.statSync(mcpConfigFile).isFile())) throw new Error("Claude MCP config must be an existing absolute file");
+  const args = [...(request.account.args ?? []), ...(appServer ? (mimic ? ["--recording", request.recordingFile!, "app-server"] : ["app-server", "--listen", "stdio://"]) : claude ? ["--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--dangerously-skip-permissions", "--model", request.selection.model,
     ...(mcpConfigFile ? ["--mcp-config", mcpConfigFile] : []), ...(request.instructions ? ["--append-system-prompt", request.instructions] : []), ...(request.alias ? ["--name", request.alias] : []),
     ...(request.selection.reasoningEffort ? ["--effort", request.selection.reasoningEffort === "minimal" ? "low" : request.selection.reasoningEffort] : []), ...(request.resume ? ["--resume", nativeId!] : ["--session-id", nativeId!])] :
     ["exec", ...(request.resume ? ["resume", nativeId!] : ["--skip-git-repo-check", "-C", request.cwd]), "--dangerously-bypass-approvals-and-sandbox", "--json", "-m", request.selection.model,
       ...(request.selection.reasoningEffort ? ["-c", `model_reasoning_effort="${request.selection.reasoningEffort}"`] : []),
       ...(request.instructions ? ["-c", `developer_instructions=${JSON.stringify(request.instructions)}`] : []), "-"])];
   let executable = request.account.executable || (claude ? "claude" : "ycodex");
+  if (mimic && (!request.account.executable || !request.recordingFile || !request.manifestFile)) throw new Error("Configure a Mimic executable, recordingFile and manifestFile");
   const env = agentAccountEnvironment(request.account);
+  if (appServer) {
+    delete env.SYMCODE_STAGE_MANIFEST;
+    if (request.manifestFile) env.SYMCODE_STAGE_MANIFEST = request.manifestFile;
+    if (mimic) env.SYMCODE_YCONSOLE_RUN = "1";
+  }
   if (process.platform === "win32" && !/[\\/]/.test(executable)) executable = execFileSync("where.exe", [executable], { encoding: "utf8", windowsHide: true, env, timeout: 5000 }).trim().split(/\r?\n/).find(file => /\.(exe|cmd|bat)$/i.test(file)) || executable;
   const batch = process.platform === "win32" && /\.(cmd|bat)$/i.test(executable);
   if (batch && [executable, ...args].some(value => /[%!^\r\n]/.test(value))) throw new Error("Unsupported characters in batch executable arguments");
@@ -203,6 +215,7 @@ async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: Abo
     if (process.platform === "win32") execFile("taskkill.exe", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => undefined);
     else child.kill("SIGTERM");
   };
+  if (appServer) return runAppServer(child, request, emit, terminate, signal);
   signal?.addEventListener("abort", terminate, { once: true });
   if (signal?.aborted) terminate();
   let outputBytes = 0, stderr = "", failure = "", itemDiagnostic = "", finalText = "", sessionId = nativeId, usage: Record<string, unknown> | undefined;

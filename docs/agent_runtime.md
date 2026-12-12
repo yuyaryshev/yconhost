@@ -50,7 +50,9 @@ files; no source configuration or credentials are copied from Garden.
   requestId, optional externalKey; returns an idle console.
 - `POST /api/runtime/consoles/:id/runs`: requestId and launch containing
   provider/account/model/reasoningEffort/sessionRef/input, optional CLI
-  instructions, Claude mcpConfigFile/alias.
+  instructions, Claude mcpConfigFile/alias, or phase-local Codex/Mimic
+  mcpConfigFile/manifestFile, with recordingFile for Mimic. See
+  [Symcode Lite runtime](symcode_lite_runtime.md).
 - `GET /api/runtime/consoles/:id`, `/runs`, `/runs/:id`, `/runs/:id/events?after=N`.
 - `POST /api/runtime/runs/:id/input` or `/stop`; `GET /operations/:requestId`.
 - `GET/POST /api/runtime/sessions`; import references an exact CLI session.

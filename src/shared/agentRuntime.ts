@@ -1,4 +1,4 @@
-export const providerIds = ["codex", "chatgpt", "claude", "ollama", "jev"] as const;
+export const providerIds = ["codex", "chatgpt", "claude", "ollama", "jev", "mimic"] as const;
 export type ProviderId = typeof providerIds[number];
 export interface ModelSelection { provider: ProviderId; account: string; model: string; reasoningEffort?: string }
 export interface AgentAccount {
@@ -26,7 +26,11 @@ export interface AgentLaunch {
   alias?: string;
   instructions?: string;
   mcpConfigFile?: string;
+  manifestFile?: string;
+  recordingFile?: string;
 }
+export interface PhaseMcpServer { command: string; args?: string[] }
+export interface PhaseMcpConfig { mcpServers: Record<string, PhaseMcpServer> }
 export interface AgentEvent { sequence: number; at: string; type: string; data: unknown; requestId: string; runId: string }
 export interface SessionRenameResult {
   sessionRef: string;

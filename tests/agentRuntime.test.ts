@@ -29,6 +29,21 @@ function complete(id: string, index = 0) {
   factory.sessions[index].kill();
 }
 
+it("freezes phase MCP at Runtime start and refuses incomplete Mimic before spawning", async () => {
+  const rec = await slot("phase");
+  const mcpConfigFile = path.join(directory, "phase.json"), manifestFile = path.join(directory, "manifest.json");
+  fs.writeFileSync(mcpConfigFile, JSON.stringify({ mcpServers: { phase: { command: process.execPath, args: ["one"] } } }));
+  fs.writeFileSync(manifestFile, "{}");
+  await request(app).post(`/api/runtime/consoles/${rec.id}/runs`).send({ requestId: "no-mimic", launch: { provider: "mimic", input: "test", mcpConfigFile, manifestFile } }).expect(400);
+  expect(factory.sessions).toHaveLength(0);
+  const launch = { provider: "codex", account: "codexes", input: "test", manifestFile, mcpConfigFile };
+  const { body: run } = await request(app).post(`/api/runtime/consoles/${rec.id}/runs`).send({ requestId: "phase", launch }).expect(200);
+  fs.writeFileSync(mcpConfigFile, '{"mcpServers":{}}');
+  const saved = JSON.parse(fs.readFileSync(path.join(directory, "agent-runs", run.id, "launch.json"), "utf8"));
+  expect(saved.provider).toMatchObject({ manifestFile, phaseMcp: { mcpServers: { phase: { args: ["one"] } } }, selection: { account: "codexes" } });
+  expect((await agents.start(rec.id, launch as any, "phase")).id).toBe(run.id);
+});
+
 it("creates idle slots with explicit persistence, without touching file/scripted folders", async () => {
   await request(app).post("/api/runtime/consoles").send({ name: "bad", cwd: directory, requestId: "bad" }).expect(400);
   const created = await slot();

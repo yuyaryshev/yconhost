@@ -103,7 +103,7 @@ it.runIf(process.platform === "win32" && process.env.YCONHOST_TEST_REAL_CODEX ==
     audit.cases.push({ name: "busy delayed model via MCP", ...busy, nativeCount: messages().filter(m => m === busyNext).length });
     slow = false;
     await until(async () => (await composer()).empty);
-    const large = (`LARGE-${crypto.randomUUID()}\n` + "Long paste with unicode \u0442\u0435\u0441\u0442. ".repeat(45)).trimEnd();
+    const large = (`\u0417-LARGE-${crypto.randomUUID()}\n` + "Long paste with unicode \u0442\u0435\u0441\u0442. ".repeat(65)).slice(0, 1204) + ".";
     const largeResult = await write(large, false); expect(largeResult.status).toBe("submitted");
     await until(() => messages().includes(large));
     expect(messages().filter(m => m === large)).toHaveLength(1);

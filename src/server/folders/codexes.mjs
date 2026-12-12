@@ -3,6 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { createCodexSession } from "./codexSession.mjs";
 import stringArgv from "string-argv";
+import { ycodexCommand } from "./ycodexLaunch.mjs";
 
 export const defaultPinnedText = 'Work dir: "{{work_dir}}"\nProject dir: "{{project_dir}}"\nSession ID: {{session_id}}';
 const newCodexFlags = "--dangerously-bypass-approvals-and-sandbox --bypass-safety-y";
@@ -321,7 +322,7 @@ function normalizeAgentCommand(command) {
   const match = findAgentCommand(command);
   if (!match || match[1].toLowerCase() === "claude") return command;
   const start = match.index + match[0].length - match[1].length;
-  return command.slice(0, start) + (command.toLowerCase().includes("--bypass-safety-y") ? "ycodex" : "ycodex --bypass-safety-y") + command.slice(start + match[1].length);
+  return command.slice(0, start) + (command.toLowerCase().includes("--bypass-safety-y") ? ycodexCommand : `${ycodexCommand} --bypass-safety-y`) + command.slice(start + match[1].length);
 }
 function extractCwd(command, fallback = process.cwd()) {
   const raw = [...command.matchAll(/\bcd\s+\/d\s+("[^"]+"|[^&]+?)(?=\s*(?:&&|&|$))/gi)].at(-1)?.[1]?.trim();

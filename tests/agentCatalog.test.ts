@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { AgentCatalog, providerCapabilities } from "../src/server/agentCatalog.js";
+import { ycodexHome } from "../src/server/folders/ycodexLaunch.mjs";
 
 let directory: string, catalog: AgentCatalog;
 beforeEach(() => { directory = fs.mkdtempSync(path.join(os.tmpdir(), "yconhost-catalog-")); catalog = new AgentCatalog(directory); });
@@ -32,4 +33,17 @@ it("rejects inline secrets, duplicate profiles and command fragments in model ID
   expect(() => catalog.resolve({ model: "model & injected", input: "hi" })).toThrow("model");
   const duplicate = catalog.get(); duplicate.accounts.push(duplicate.accounts[0]);
   expect(() => catalog.save(duplicate)).toThrow("duplicate");
+});
+
+it("adds the codexes profile and an unconfigured Mimic to old catalogs without rewriting them", () => {
+  const config = catalog.get();
+  delete (config.defaults as any).mimic;
+  config.accounts = config.accounts.filter(account => account.provider !== "mimic" && account.id !== "codexes");
+  config.accounts[0].home = path.join(directory, "legacy");
+  const file = path.join(directory, "agent-runtime.json"), saved = JSON.stringify(config);
+  fs.writeFileSync(file, saved);
+  expect(catalog.resolve({ input: "default" }).account.home).toBe(config.accounts[0].home);
+  expect(catalog.resolve({ provider: "codex", account: "codexes", input: "folder" }).account).toMatchObject({ executable: "ycodex", home: ycodexHome() });
+  expect(catalog.list().providers.find(item => item.id === "mimic")?.accounts[0].configured).toBe(false);
+  expect(fs.readFileSync(file, "utf8")).toBe(saved);
 });

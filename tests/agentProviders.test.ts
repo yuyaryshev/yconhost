@@ -23,6 +23,26 @@ function cliSpec(provider: "codex" | "claude", source: string): ProviderRequest 
   return { ...spec(provider), account: { provider, id: "test", home: directory, executable: process.execPath, args: [fixture] } };
 }
 const codexFinal = [{ type: "item.completed", item: { type: "agent_message", text: "done" } }, { type: "turn.completed", usage: {} }];
+
+it("isolates concurrent phase MCP and manifests while sharing a profile, and preserves tool and final events", async () => {
+  const run = async (provider: "codex" | "mimic", tag: string, extra = {}) => {
+    const manifestFile = path.join(directory, tag + ".json");
+    fs.writeFileSync(manifestFile, JSON.stringify({ tag, servers: [tag], ...extra }));
+    const events: any[] = [];
+    const result = await runProvider({ ...spec(provider), phaseMcp: { mcpServers: { [tag]: { command: process.execPath, args: [tag] } } }, manifestFile, recordingFile: manifestFile,
+      account: { provider, id: "test", home: directory, executable: process.execPath, args: [path.resolve("scripts/fixtures/phase-agent.mjs")] } }, (type, data) => events.push({ type, data }));
+    return { events, result };
+  };
+  const original = path.join(directory, "config.toml"); fs.writeFileSync(original, "# original profile\n");
+  const [codex, mimic] = await Promise.all([run("codex", "first"), run("mimic", "second")]);
+  expect(codex.result).toEqual({ text: "first: hello", nativeSessionId: "phase-thread" });
+  expect(mimic.result).toEqual({ text: "second: hello" });
+  expect(mimic.events).toEqual(expect.arrayContaining([{ type: "mcp.ready", data: { servers: [{ name: "second", tools: ["replay"] }] } }, { type: "tool.completed", data: { type: "mcpToolCall", tool: "replay" } }]));
+  expect(fs.readFileSync(original, "utf8")).toBe("# original profile\n");
+  await expect(run("codex", "badMcp", { badMcp: true })).rejects.toThrow("PHASE_MCP_MISMATCH");
+  await expect(run("mimic", "fail", { fail: true })).rejects.toThrow("replay mismatch");
+  await expect(run("mimic", "exit", { exitCode: 7 })).rejects.toThrow("exited 7");
+});
 const configWarning = { type: "item.completed", item: { id: "item_0", type: "error", message: "Codex is ignoring 1 unrecognized configuration setting: notice.suppress_unstable_features_warning is ignored" } };
 
 it("sends Ollama a plain model request without tools or fabricated sessions", async () => {

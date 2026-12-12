@@ -54,7 +54,12 @@ export async function codexComposer(screen: TerminalScreen): Promise<ComposerScr
 
 const compact = (value: string) => value.replace(/\s/gu, "");
 export function matchesDraft(draft: string, text: string): boolean {
-  return compact(draft) === compact(text) || draft.trim() === `[Pasted Content ${[...text].length} chars]`;
+  if (compact(draft) === compact(text)) return true;
+  const characters = [...text];
+  const marker = `[Pasted Content ${characters.length} chars]`;
+  const shown = draft.trim();
+  // Some YCodex redraws leave the first pasted glyph before the collapsed token.
+  return characters.length > 1000 && (shown === marker || shown === characters[0] + marker);
 }
 
 function showsUserMessage(history: string, text: string): boolean {
@@ -104,7 +109,7 @@ export async function writeConsoleText(options: {
     // then recheck ownership before sending exactly one confirmation key.
     await new Promise(resolve => setTimeout(resolve, 250));
     const current = await codexComposer(await options.read());
-    if (!current.ready || !matchesDraft(current.draft, text)) return result("unconfirmed", "none", "The composer changed before confirmation. No submit key was sent; inspect it manually.");
+    if (!current.ready || current.draft !== pasted.draft || !matchesDraft(current.draft, text)) return result("unconfirmed", "none", "The composer changed before confirmation. No submit key was sent; inspect it manually.");
     submitKeySent = true;
     await options.write("\r");
     const observed = await wait(screen => screen.ready && screen.empty && (compact(screen.queue).includes(compact(text)) || showsUserMessage(screen.history, text)));

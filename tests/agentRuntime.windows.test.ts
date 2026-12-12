@@ -92,8 +92,28 @@ for (const backend of ["standard", "yopenconsole"] as const) {
       agents!.stop(third.id, "stop");
       await until(() => !alive(child));
       await until(() => agents!.get(third.id).status === "stopped");
+      await until(() => manager!.get(slot.id).status === "exited");
+      config.accounts.find(account => account.provider === "mimic")!.executable = process.execPath;
+      config.accounts.find(account => account.provider === "mimic")!.args = [path.resolve("scripts/fixtures/phase-agent.mjs")];
+      agents!.catalog.save(config);
+      const manifestFile = path.join(directory, "manifest.json");
+      const mcpConfigFile = path.join(directory, "phase.json");
+      fs.writeFileSync(mcpConfigFile, JSON.stringify({ mcpServers: { replay: { command: process.execPath, args: ["phase"] } } }));
+      fs.writeFileSync(manifestFile, JSON.stringify({ tag: "phase", servers: ["replay"] }));
+      const launch = { provider: "mimic" as const, input: "test replay", manifestFile, mcpConfigFile, recordingFile: manifestFile };
+      const replay = await agents!.start(slot.id, launch, "replay");
+      await until(() => agents!.get(replay.id).status === "completed");
+      expect(agents!.get(replay.id).result).toBe("phase: test replay");
+      expect(agents!.events(replay.id).events.map(event => event.type)).toEqual(expect.arrayContaining(["mcp.ready", "tool.completed", "message.completed", "run.exited"]));
+      await until(() => manager!.get(slot.id).status === "exited");
+      fs.writeFileSync(manifestFile, JSON.stringify({ tag: "phase", servers: ["replay"], hang: true }));
+      const replayStop = await agents!.start(slot.id, launch, "replay-stop");
+      await until(() => agents!.events(replayStop.id).events.some(event => event.type === "mcp.ready"));
+      const replayPid = agents!.get(replayStop.id).pid!;
+      agents!.stop(replayStop.id, "stop-replay");
+      await until(() => agents!.get(replayStop.id).status === "stopped" && !alive(replayPid));
     } finally {
       folders!.dispose(); manager!.dispose(); client!.disconnect(); await broker.close(); fs.rmSync(directory, { recursive: true, force: true });
     }
-  }, 45000);
+  }, 65000);
 }

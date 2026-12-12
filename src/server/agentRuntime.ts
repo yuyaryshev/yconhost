@@ -11,6 +11,7 @@ import { AgentCatalog, providerCapabilities } from "./agentCatalog.js";
 import { readAgentJson, runtimeId, writeAgentJson } from "./agentFiles.js";
 import { renameCodexSession } from "./folders/codexSession.mjs";
 import { agentAccountEnvironment, redactAgentText } from "./agentProviders.js";
+import { readPhaseMcp, requireLocalFile } from "./agentPhase.js";
 
 interface AgentSlot { consoleId: string; externalKey?: string; lastLaunch?: AgentLaunch; closedAt?: string }
 interface AgentSession { id: string; selection: ModelSelection; home?: string; nativeSessionId?: string; runIds: string[] }
@@ -86,7 +87,17 @@ export class AgentRuntime {
       const { selection, account } = this.catalog.resolve(launch);
       if (launch.alias !== undefined && (selection.provider !== "claude" || typeof launch.alias !== "string" || !launch.alias.trim() || launch.alias.length > 200)) throw new Error("alias is a Claude CLI session name up to 200 characters; use the console name for other providers");
       if (launch.instructions !== undefined && (typeof launch.instructions !== "string" || launch.instructions.length > 65536 || !["codex", "claude"].includes(selection.provider))) throw new Error("Additional instructions up to 64 KiB are supported by CLI adapters");
-      if (launch.mcpConfigFile !== undefined && (selection.provider !== "claude" || typeof launch.mcpConfigFile !== "string" || !path.isAbsolute(launch.mcpConfigFile) || !fs.statSync(launch.mcpConfigFile).isFile())) throw new Error("mcpConfigFile must be an existing Claude configuration file");
+      const phase = selection.provider === "codex" || selection.provider === "mimic";
+      const mimic = selection.provider === "mimic";
+      if (launch.mcpConfigFile !== undefined && !phase && selection.provider !== "claude") throw new Error("mcpConfigFile is only supported by Codex, Claude and Mimic");
+      const mcpConfigFile = launch.mcpConfigFile === undefined ? undefined : requireLocalFile(launch.mcpConfigFile, "mcpConfigFile");
+      const phaseMcp = phase && mcpConfigFile ? readPhaseMcp(mcpConfigFile) : undefined;
+      if (launch.manifestFile !== undefined && (!phase || !phaseMcp)) throw new Error("manifestFile requires a phase MCP configuration");
+      const manifestFile = launch.manifestFile === undefined ? undefined : requireLocalFile(launch.manifestFile, "manifestFile");
+      if (launch.recordingFile !== undefined && !mimic) throw new Error("recordingFile is Mimic-only");
+      const recordingFile = launch.recordingFile === undefined ? undefined : requireLocalFile(launch.recordingFile, "recordingFile");
+      if (mimic && (!account.executable || !manifestFile || !recordingFile || !phaseMcp)) throw new Error("Mimic requires a configured executable and launch mcpConfigFile, manifestFile and recordingFile");
+      if (phaseMcp && typeof launch.input !== "string") throw new Error("Phase input must be text");
       let session = launch.sessionRef ? this.registry.sessions.find(item => item.id === launch.sessionRef) : undefined;
       if (launch.sessionRef && !session) throw new Error("Session not found");
       if (session) {
@@ -103,7 +114,7 @@ export class AgentRuntime {
       const id = crypto.randomUUID();
       const run: AgentRun = { id, consoleId, requestId, selection, sessionRef: session.id, status: "starting", startedAt: new Date().toISOString() };
       const directory = this.directory(id);
-      writeAgentJson(path.join(directory, "launch.json"), { run, provider: { selection, account, cwd: record.cwd, input: launch.input, nativeSessionId: session.nativeSessionId, alias: launch.alias, instructions: launch.instructions, mcpConfigFile: launch.mcpConfigFile, resume: Boolean(launch.sessionRef) } });
+      writeAgentJson(path.join(directory, "launch.json"), { run, provider: { selection, account, cwd: record.cwd, input: launch.input, nativeSessionId: session.nativeSessionId, alias: launch.alias, instructions: launch.instructions, mcpConfigFile: phase ? undefined : mcpConfigFile, phaseMcp, manifestFile, recordingFile, resume: Boolean(launch.sessionRef) } });
       writeAgentJson(path.join(directory, "state.json"), run);
       session.runIds.push(id); this.registry.runs.push({ id, consoleId });
       this.registry.operations.push({ requestId, signature: key, kind: "start", consoleId, runId: id });
