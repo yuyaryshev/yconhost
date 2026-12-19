@@ -596,6 +596,7 @@ h2 {
 }
 
 .toolbar-actions > button,
+.toolbar-actions > .toolbar-link,
 .toolbar-actions > .menu-wrap > button,
 .cards-toolbar button,
 .primary-button,
@@ -606,6 +607,12 @@ h2 {
   background: var(--surface-bg);
   color: var(--text);
   padding: 5px 10px;
+}
+
+.toolbar-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
 }
 
 .toolbar-actions > .menu-wrap > .project-menu-button {

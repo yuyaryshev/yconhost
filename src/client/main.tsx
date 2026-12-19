@@ -11,6 +11,7 @@ import { isWindowsTerminalReply } from "./terminalInput.js";
 import { currentScreenText } from "./terminalScreen.js";
 import { ScreenSelection, type ScreenSnapshot } from "./ScreenSelection.js";
 import { PinnedText } from "./PinnedTextPanel.js";
+import { codexThreadLink } from "./codexThreadLink.js";
 import { unreadCards } from "./cards.js";
 import { readableForeground } from "../shared/colors.js";
 import { isTempProject } from "../shared/consoleProjects.js";
@@ -48,6 +49,7 @@ type ConsoleRecord = {
   readonly?: boolean;
   source?: "managed" | "external";
   sourceKey?: string;
+  sourceValues?: Record<string, string>;
   orphaned?: boolean;
   pendingRestart?: boolean;
   description?: string;
@@ -1099,6 +1101,7 @@ function TerminalPane({
   const isReadonly = consoleRecord.readonly === true;
   const canRestart = !isReadonly && consoleRecord.status !== "idle" && consoleRecord.status !== "exited";
   const terminalBackground = consoleRecord.backgroundColor?.[theme] ?? terminalThemes[theme].background;
+  const codexGuiUrl = codexThreadLink(consoleRecord);
 
   const gathering = consoleRecord.gatherErrors !== false;
   const unread = useMemo(() => gathering ? unreadCards(cards, consoleRecord.readCardHashes) : [], [cards, consoleRecord.readCardHashes, gathering]);
@@ -1388,6 +1391,7 @@ function TerminalPane({
             </p>
           </div>
           <div className="toolbar-actions">
+            {codexGuiUrl ? <a className="toolbar-link" href={codexGuiUrl}>Открыть в Codex GUI</a> : null}
             <button disabled={selecting || !screenReady || !isReadonly && !canRestart} aria-pressed={Boolean(screenSelection)} onClick={() => screenSelection ? closeScreenSelection() : selectScreen()}>Выделить</button>
             <label className="gather-errors-control">
               <input type="checkbox" checked={touchMode} onChange={(event) => onTouchModeChange(event.target.checked)} />
