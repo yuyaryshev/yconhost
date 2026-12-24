@@ -90,6 +90,36 @@ it("keeps a completed LLM turn's panel until explicit close, not until worker ex
   expect(app.locals.control.get(console_.id).binding).toBeUndefined();
 });
 
+it("disconnects service control without stopping a turn or preventing a subsequent UI turn", async () => {
+  const console_ = await slot();
+  const path = `/api/runtime/consoles/${console_.id}/runs`;
+  const controlPath = `/api/consoles/${console_.id}/control`;
+  const start = { requestId: "first", launch: { input: "work" } };
+  const { body: run } = await request(app).post(path).send(start).expect(200);
+  const binding = app.locals.control.acquire(console_.id, run.consoleRunId, "generic");
+  const ids = { runId: run.consoleRunId, controlId: binding.id };
+  const ui = { Host: "127.0.0.1:4011", Origin: "http://127.0.0.1:4011", "Sec-Fetch-Site": "same-origin" };
+  await request(app).post(`${controlPath}/disconnect`).send(ids).expect(403);
+  await request(app).post(`${controlPath}/disconnect`).set(ui).set("Origin", "http://other.local").send(ids).expect(403);
+  const { body: view } = await request(app).post(`${controlPath}/disconnect`).set(ui).send(ids).expect(200);
+  expect(view.disconnected.controlId).toBe(binding.id);
+  expect(view.binding).toBeUndefined();
+  expect(factory.sessions[0].killed).toBe(false);
+  expect((await request(app).post(path).send(start).expect(200)).body.id).toBe(run.id);
+  complete(run.id);
+
+  const next = { requestId: "next", launch: { input: "next" } };
+  expect((await request(app).post(path).send(next).expect(400)).body.error).toBe("CONTROL_DISCONNECTED");
+  const input = `/api/runtime/runs/${run.id}/input`;
+  expect((await request(app).post(input).send({ requestId: "input-next", input: "next" }).expect(400)).body.error).toBe("CONTROL_DISCONNECTED");
+  const mcp = await request(app).post("/mcp").send({ method: "tools/call", params: { name: "runtime_start", arguments: { consoleId: console_.id, ...next } } }).expect(200);
+  expect(mcp.body.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("CONTROL_DISCONNECTED") }] });
+  expect(factory.sessions).toHaveLength(1);
+  await request(app).post(path).set(ui).send(next).expect(200);
+  await request(app).post(`${controlPath}/allow-reconnect`).set(ui).send({ controlId: binding.id }).expect(200);
+  expect(factory.sessions).toHaveLength(2);
+});
+
 it("reports an early worker exit as failed rather than an indefinitely active unknown run", async () => {
   const console_ = await slot(); const run = await agents.start(console_.id, { input: "work" }, "work");
   factory.sessions[0].kill();

@@ -115,7 +115,22 @@ not forwarded to the structured event channel.
 one service binding. POST: runId/serviceId/panel; PUT: runId/controlId and
 optional panel (omit to renew). Panel is `{text,actions:[{id,label,dialog?}]}`;
 dialog is `{title,text?,required?}`. It is plain text, not executable markup.
-TTL is 60 seconds. Expiry hides the panel without closing the process.
+The yellow connection banner is shown even without a custom panel. The binding
+expires 60 seconds after the last acquire or renewal, releasing the console
+for another service without stopping the process. Reading or polling does not
+renew it. After expiry the service must acquire a new binding.
+
+**Disconnect** releases the binding immediately and prevents service reconnection
+until the user selects **Allow reconnection**. This per-console choice persists
+across HTTP restarts and is distinct from any service-defined pause. The local
+UI uses `POST .../control/disconnect` with runId/controlId and
+`POST .../control/allow-reconnect` with controlId. GET returns `disconnected`
+with consoleId/serviceId/controlId while reconnecting is disabled.
+`CONTROL_DISCONNECTED` means the service must wait for the user, not retry work
+through another interface. It also rejects new external Runtime starts and
+next-turn input on this slot. Existing runs, prior request receipts, manual
+terminal input, and the UI Run button still work. This is not a general lock
+on raw terminal input or stateless MCP operations.
 
 `POST /api/consoles/:id/control/actions` takes runId/controlId/revision,
 actionId/text/requestId and optional clickedAt (ISO timestamp). The UI always
@@ -150,7 +165,8 @@ here. Suggested sequence:
    Poll run state as well as events: a forcibly killed worker cannot append
    its own final event, but the host still reports the termination.
 4. Bind the panel using consoleRunId (the terminal execution ID), not run.id
-   (the LLM turn ID). Renew before 60 seconds. Poll button events; deduplicate
+   (the LLM turn ID). Renew before 60 seconds. After expiry acquire again,
+   but respect the owner's disconnect setting. Poll button events; deduplicate
    by action id, ACK accepted, then report completed/rejected. Check the event's
    original runId rather than redirecting it to another execution.
 5. Only Garden implements pause, timer reset, cancellation explanation and

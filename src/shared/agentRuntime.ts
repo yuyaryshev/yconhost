@@ -67,8 +67,10 @@ export interface ControlBinding {
   serviceId: string;
   panel?: ControlPanel;
   revision: number;
-  expiresAt?: string;
+  expiresAt: string;
 }
+export interface ControlDisconnect { consoleId: string; serviceId: string; controlId: string }
+export interface ControlView { binding?: ControlBinding; disconnected?: ControlDisconnect; requests: ControlActionRequest[]; startedAt: string }
 export interface ControlActionRequest {
   id: string;
   requestId: string;

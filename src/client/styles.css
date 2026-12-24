@@ -406,14 +406,15 @@ h2 {
 
 .external-control {
   padding: 8px 16px;
-  background: #5c350c;
-  color: #fff0d7;
-  border-bottom: 1px solid #a8641d;
+  background: #4d3911;
+  color: #fff3cf;
+  border-bottom: 1px solid #a48231;
 }
-:root[data-theme="light"] .external-control { background: #ffdfb5; color: #4e2a04; }
+:root[data-theme="light"] .external-control { background: #ffe9a8; color: #3b2b08; }
 .external-control-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .external-control-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .external-control-actions button { border: 1px solid currentColor; border-radius: 4px; background: transparent; color: inherit; padding: 4px 10px; cursor: pointer; }
+.external-control-disconnected { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 6px 16px; border-bottom: 1px solid var(--border); color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
 .runtime-action-status, .runtime-error { padding: 4px 16px; font-size: 13px; }
 .runtime-error { color: var(--danger); }
 .runtime-form { display: grid; gap: 10px; min-width: 0; padding: 0; border: 0; }

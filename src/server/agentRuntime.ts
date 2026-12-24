@@ -75,12 +75,13 @@ export class AgentRuntime {
     });
   }
 
-  start(consoleId: string, launch: AgentLaunch, requestId: string, purpose?: "timeline") {
+  start(consoleId: string, launch: AgentLaunch, requestId: string, purpose?: "timeline", authorize?: (consoleId: string) => void) {
     return this.serial(async () => {
       const key = signature(purpose ? ["start", consoleId, launch, purpose] : ["start", consoleId, launch]);
       const before = this.previous(requestId, key);
       if (before) return this.get(before.runId!);
       const slot = this.slot(consoleId);
+      authorize?.(consoleId);
       const record = this.manager.get(consoleId);
       if (["starting", "running", "ready"].includes(record.status)) throw new Error("RUN_ACTIVE");
       if (!launch || typeof launch.input !== "string" && (!launch.input || typeof launch.input !== "object" || Array.isArray(launch.input)) || JSON.stringify(launch.input).length > 512 * 1024) throw new Error("Text or structured input up to 512 KiB is required");
@@ -233,13 +234,13 @@ export class AgentRuntime {
     this.registry.operations.push({ requestId, signature: key, kind: "stop", consoleId: run.consoleId, runId: id }); this.save();
     return { ...run, stopRequested: true };
   }
-  input(id: string, input: AgentLaunch["input"], requestId: string) {
+  input(id: string, input: AgentLaunch["input"], requestId: string, authorize?: (consoleId: string) => void) {
     const run = this.get(id);
     const launch = { ...this.slot(run.consoleId).lastLaunch, ...run.selection, sessionRef: run.capabilities.resumeSession ? run.sessionRef : undefined, input };
     const before = this.previous(requestId, signature(["start", run.consoleId, launch]));
     if (before) return Promise.resolve(this.get(before.runId!));
     if (this.registry.runs.filter(item => item.consoleId === run.consoleId).at(-1)?.id !== id) throw new Error("STALE_RUN");
     if (["starting", "running", "unknown"].includes(run.status)) throw new Error("INPUT_UNSUPPORTED: this single-shot adapter cannot accept live input; wait for completion");
-    return this.start(run.consoleId, launch, requestId);
+    return this.start(run.consoleId, launch, requestId, undefined, authorize);
   }
 }

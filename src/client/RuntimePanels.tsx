@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
-import { providerIds, type AgentConfiguration, type AgentRun, type ControlActionRequest, type ControlBinding, type PanelAction, type ProviderId } from "../shared/agentRuntime.js";
+import { providerIds, type AgentConfiguration, type AgentRun, type ControlActionRequest, type ControlBinding, type ControlView, type PanelAction, type ProviderId } from "../shared/agentRuntime.js";
 import { isTempProject, TEMP_PROJECT } from "../shared/consoleProjects.js";
 import { requestJson } from "./FolderDialogs.js";
 
@@ -12,7 +12,7 @@ function requestIdFor(ref: React.MutableRefObject<{ key: string; id: string } | 
 }
 
 export function ExternalControlPanel({ consoleId }: { consoleId: string }) {
-  const [view, setView] = useState<{ binding?: ControlBinding; requests: ControlActionRequest[] }>();
+  const [view, setView] = useState<ControlView>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<{ binding: ControlBinding; action: PanelAction; requestId: string }>();
@@ -21,19 +21,22 @@ export function ExternalControlPanel({ consoleId }: { consoleId: string }) {
   const [now, setNow] = useState(Date.now());
   const attempts = useRef(new Map<string, { requestId: string; clickedAt?: string }>());
   const busy = useRef(false);
+  const ownerRevision = useRef(0);
   const dialog = useDialogStore();
-  const refresh = () => requestJson<{ binding?: ControlBinding; requests: ControlActionRequest[] }>(`/api/consoles/${consoleId}/control`);
+  const path = `/api/consoles/${encodeURIComponent(consoleId)}/control`;
+  const refresh = () => requestJson<ControlView>(path);
   useEffect(() => {
     let stopped = false; let timer: ReturnType<typeof setTimeout>;
     async function poll() {
-      try { const value = await refresh(); if (!stopped) setView(value); } catch { /* Existing terminals remain usable during an API outage. */ }
+      const revision = ownerRevision.current;
+      try { const value = await refresh(); if (!stopped && !busy.current && revision === ownerRevision.current) setView(value); } catch { /* Existing terminals remain usable during an API outage. */ }
       if (!stopped) setNow(Date.now());
       if (!stopped) timer = setTimeout(() => void poll(), 500);
     }
     void poll(); return () => { stopped = true; clearTimeout(timer); };
   }, [consoleId]);
   const binding = view?.binding;
-  const visible = Boolean(binding?.panel && binding.expiresAt && Date.parse(binding.expiresAt) > now);
+  const visible = Boolean(binding && Date.parse(binding.expiresAt) > now);
   const current = selected && visible && binding?.panel && binding.id === selected.binding.id && binding.runId === selected.binding.runId && binding.revision === selected.binding.revision;
   const latest = view?.requests.find(request => request.id === lastRequest);
   async function submit(target: ControlBinding, action: PanelAction, requestId: string, input?: string) {
@@ -43,22 +46,33 @@ export function ExternalControlPanel({ consoleId }: { consoleId: string }) {
       const key = `${target.id}:${target.revision}:${action.id}`;
       const attempt = attempts.current.get(key) ?? { requestId };
       attempt.clickedAt ??= new Date().toISOString(); attempts.current.set(key, attempt);
-      const result = await requestJson<ControlActionRequest>(`/api/consoles/${consoleId}/control/actions`, "POST", { runId: target.runId, controlId: target.id, revision: target.revision, actionId: action.id, requestId, clickedAt: attempt.clickedAt, ...(action.dialog ? { text: input ?? "" } : {}) });
+      const result = await requestJson<ControlActionRequest>(`${path}/actions`, "POST", { runId: target.runId, controlId: target.id, revision: target.revision, actionId: action.id, requestId, clickedAt: attempt.clickedAt, ...(action.dialog ? { text: input ?? "" } : {}) });
       setLastRequest(result.id); attempts.current.delete(`${target.id}:${target.revision}:${action.id}`); setView(await refresh()); dialog.hide(); setSelected(undefined);
     } catch (reason) { setError((reason as Error).message); }
     finally { busy.current = false; setPending(false); }
   }
+  async function changeConnection(action: "disconnect" | "allow-reconnect", body: { controlId: string; runId?: string }) {
+    if (busy.current) return;
+    busy.current = true; setPending(true); setError(""); ownerRevision.current++;
+    try {
+      setView(await requestJson<ControlView>(`${path}/${action}`, "POST", body));
+      setSelected(undefined); dialog.hide();
+    } catch (reason) { setError((reason as Error).message); }
+    finally { ownerRevision.current++; busy.current = false; setPending(false); }
+  }
+  const disconnected = view?.disconnected;
   return <>
-    {visible && binding?.panel ? <section className="external-control" aria-label="External control">
-      <div className="external-control-text"><strong>{binding.serviceId}</strong><span>{binding.panel.text}</span></div>
-      <div className="external-control-actions">{binding.panel.actions.map(action => <button key={action.id} disabled={pending} onClick={() => {
+    {visible && binding ? <section className="external-control" aria-label="Внешнее управление">
+      <div className="external-control-text"><strong>Управляет: {binding.serviceId}</strong>{binding.panel?.text ? <span>{binding.panel.text}</span> : null}</div>
+      <div className="external-control-actions">{binding.panel?.actions.map(action => <button key={action.id} disabled={pending} onClick={() => {
         const key = `${binding.id}:${binding.revision}:${action.id}`;
         const requestId = attempts.current.get(key)?.requestId || crypto.randomUUID();
         if (!attempts.current.has(key)) attempts.current.set(key, { requestId }); setError("");
         if (action.dialog) { setSelected({ binding, action, requestId }); setText(action.dialog.text ?? ""); dialog.show(); }
         else void submit(binding, action, requestId);
-      }}>{action.label}</button>)}</div>
+      }}>{action.label}</button>)}<button type="button" disabled={pending} onClick={() => void changeConnection("disconnect", { controlId: binding.id, runId: binding.runId })}>Отключить</button></div>
     </section> : null}
+    {disconnected ? <div className="external-control-disconnected"><span role="status">Подключение отключено: {disconnected.serviceId}</span><button type="button" className="secondary-button" disabled={pending} onClick={() => void changeConnection("allow-reconnect", { controlId: disconnected.controlId })}>Разрешить подключение</button></div> : null}
     {lastRequest ? <div className="runtime-action-status" role="status">{latest ? latest.message || ({ pending: "Ожидает доставки", accepted: "Принято сервисом", completed: "Выполнено", rejected: "Отклонено" }[latest.status]) : "Окно доставки завершено"}</div> : null}
     {error && !selected ? <div className="runtime-error" role="alert">{error}</div> : null}
     <Dialog store={dialog} className="dialog runtime-dialog" backdrop={<div className="backdrop" />}>
