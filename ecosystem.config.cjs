@@ -24,6 +24,8 @@ module.exports = {
         YCONHOST_HOST: "127.0.0.1",
         YCONHOST_PORT: "4011",
         YCONHOST_TERMINAL_MODE: "broker",
+        YCONHOST_YTASKS_URL: "http://127.0.0.1:4350",
+        YCONHOST_YTASKS_TOKEN_FILE: require("node:path").join(process.env.LOCALAPPDATA || require("node:os").homedir(), "YTasks", "service", "owner.token"),
         YCONHOST_SETTINGS_PATH: require("node:path").join(__dirname, "settings.json5")
       }
     }
