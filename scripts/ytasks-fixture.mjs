@@ -6,7 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 // Only the fixture YTasks is allowed here. The target terminal factory cannot spawn processes.
-const root = path.resolve("data/ytasks-fixture");
+const root = path.resolve(process.env.YCONHOST_YTASKS_FIXTURE_DIR || "data/ytasks-fixture");
 const ownerTokenFile = path.resolve("../YTasks/.local/fixture/owner.token");
 assert.equal((await (await fetch("http://127.0.0.1:4349/health", { signal: AbortSignal.timeout(5000) })).json()).fixture, true);
 const tokenFile = path.join(root, "delivery.token");

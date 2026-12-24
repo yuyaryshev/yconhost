@@ -72,9 +72,10 @@ describe("task delivery boundary", () => {
       expect(state.reason).toBeUndefined();
       const common = { expectedSession: sessionId, expectedGeneration: state.generation, text: "YTasks update" };
       expect((await f.post({ ...common, operationId: "not-free", condition: "ifFree", correlation: "new-attempt" }).expect(200)).body.status).toBe("refused");
+      expect((await f.post({ ...common, operationId: "not-same-task", condition: "ifSameTurn", turnId: "turn-1", correlation: "another-attempt" }).expect(200)).body.status).toBe("refused");
       const action = { ...common, operationId: "correction", condition: "ifSameTurn", turnId: "turn-1", correlation: "attempt-1" };
       for (let count = 0; count < 2; count++) expect((await f.post(action).expect(200)).body.status).toBe("unconfirmed");
-      expect(admit).toHaveBeenCalledTimes(2);
+      expect(admit).toHaveBeenCalledTimes(1);
       expect(f.factory.sessions[0].writes).toEqual([]);
     } finally { f.dispose(); }
   });
@@ -88,6 +89,15 @@ describe("task delivery boundary", () => {
       const refused = await f.post({ operationId: "duplicate-owner", expectedSession: sessionId, expectedGeneration: state.generation, condition: "ifSleeping" }).expect(200);
       expect(refused.body.status).toBe("refused");
       expect(f.factory.sessions).toHaveLength(1);
+    } finally { f.dispose(); }
+  });
+
+  it("does not treat a quoted mention of Codex as a verified resume command", async () => {
+    const f = fixture();
+    try {
+      f.manager.list().find(row => row.id === "fixture")!.command = `echo "text & ycodex resume ${sessionId}"`;
+      expect((await f.status()).body).toMatchObject({ occupancy: "unknown", reason: "unverified_launch", canWake: false });
+      expect(f.factory.sessions).toHaveLength(0);
     } finally { f.dispose(); }
   });
 });

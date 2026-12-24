@@ -64,7 +64,11 @@ class TaskDelivery {
     const generation = sessionId && (liveConsole(row) && row.runId || digest([id, sessionId, row.runId, row.command, row.cwd, row.shell, row.args]));
     const state: TaskDeliveryState = { consoleId: id, occupancy: "unknown", sessionId, generation, observedAt: new Date().toISOString(), canAccept: false, canWake: false };
     if (!sessionId || !generation || row.readonly || row.runtimeAgent || row.pendingRestart || row.orphaned || row.project !== this.manager.getSettings().codexContexts.projectName) return { row, state: { ...state, reason: "unverified_session" } };
-    const resumeIds = [...row.command.matchAll(/(?:^|[&\r\n])\s*(?:y?codex)(?:\.exe|\.cmd)?\b[^&\r\n]*?\bresume\s+"?([\da-f-]{36})(?=["\s]|$)/gi)].map(match => match[1]);
+    const segments = row.command.match(/(?:"[^"]*"|'[^']*'|[^"'&|\r\n])+/g) ?? [];
+    const resumeIds = segments.flatMap(segment => {
+      const match = /^\s*y?codex(?:\.exe|\.cmd)?\s+(?:--[\w-]+\s+)*resume\s+"?([\da-f-]{36})(?=["\s]|$)/i.exec(segment);
+      return match ? [match[1]] : [];
+    });
     if (resumeIds.length !== 1 || resumeIds[0] !== sessionId) return { row, state: { ...state, reason: "unverified_launch" } };
     const target = { consoleId: id, sessionId, generation };
     if (!this.manager.runtimeAvailable() || this.manager.list().some(other => other.id !== id && liveConsole(other) && (sessionOf(other)?.toLowerCase() === sessionId.toLowerCase() || other.command.toLowerCase().includes(sessionId.toLowerCase())))) return { row, state: { ...state, reason: "conflicting_or_unavailable_host" } };
@@ -123,6 +127,10 @@ class TaskDelivery {
       } catch { return result("unconfirmed", "wake_not_reconciled"); }
     }
     if (!liveConsole(view.row) || !view.row.runtimeConnected || !view.row.runId || !this.config?.authority) return result("refused", "no_authoritative_live_transport");
+    const observed = await this.state(consoleId);
+    if (observed?.sessionId !== request.expectedSession || observed.generation !== request.expectedGeneration) return result("refused", "stale_or_missing_binding");
+    if (request.condition === "ifFree" && (observed.occupancy !== "free" || !observed.canAccept)) return result("refused", "not_free");
+    if (request.condition === "ifSameTurn" && (observed.occupancy !== "busy" || observed.turnId !== request.turnId || observed.correlation !== request.correlation)) return result("refused", "wrong_turn");
     result("unconfirmed", "input_not_reconciled");
     try {
       const reply = await this.config.authority.admit(view.target, request);
