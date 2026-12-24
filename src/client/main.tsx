@@ -1130,13 +1130,7 @@ function TerminalPane({
   const canRestart = !isReadonly && consoleRecord.status !== "idle" && consoleRecord.status !== "exited";
   const terminalBackground = consoleRecord.backgroundColor?.[theme] ?? terminalThemes[theme].background;
   const codexGuiUrl = codexThreadLink(consoleRecord);
-  const identityText = 'Work dir: "{{work_dir}}"\nProject dir: "{{project_dir}}"\nSession ID: {{session_id}}';
   const pinned = <PinnedText key={consoleRecord.id} consoleId={consoleRecord.id} cwd={consoleRecord.cwd} text={consoleRecord.pinned_text} variables={consoleRecord.pinnedVariables} />;
-  const identity = taskBand ? <PinnedText key={`identity-${consoleRecord.id}`} consoleId={consoleRecord.id} cwd={consoleRecord.cwd} text={identityText} variables={{
-    work_dir: consoleRecord.pinnedVariables?.work_dir || consoleRecord.cwd,
-    project_dir: consoleRecord.pinnedVariables?.project_dir || consoleRecord.projectPath || consoleRecord.cwd,
-    session_id: (consoleRecord.pinnedVariables?.session_id ?? consoleRecord.sourceValues?.session_id) || "\u2014"
-  }} /> : null;
 
   const gathering = consoleRecord.gatherErrors !== false;
   const unread = useMemo(() => gathering ? unreadCards(cards, consoleRecord.readCardHashes) : [], [cards, consoleRecord.readCardHashes, gathering]);
@@ -1452,8 +1446,7 @@ function TerminalPane({
       {nativeError ? <div role="alert">{nativeError}</div> : null}
       {!isReadonly ? <ExternalControlPanel key={`control-${consoleRecord.id}`} consoleId={consoleRecord.id} /> : null}
       {consoleRecord.runtimeAgent ? <AgentConsoleControls key={`agent-${consoleRecord.id}`} consoleId={consoleRecord.id} onChanged={onChanged} processActive={canRestart} /> : null}
-      {taskBand ? <div className="ytasks-console-band">{identity}{taskBand}</div> : null}
-      {!taskBand || consoleRecord.pinned_text?.trim() !== identityText ? pinned : null}
+      {taskBand ? <div className="ytasks-console-band">{pinned}{taskBand}</div> : pinned}
       {!cardsCollapsed ? <CardsPanel cards={filteredCards} /> : null}
       <div className="terminal-stage" ref={stageRef} hidden={consoleRecord.runtimeAgent && !canRestart}>
         <div ref={hostRef} className="terminal-host" hidden={!isReadonly && !canRestart} inert={Boolean(screenSelection)} />
