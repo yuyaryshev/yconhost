@@ -147,6 +147,11 @@ do not block manual input or stateless MCP clients. runId and panel revision
 prevent redirecting an old dialog to another execution. No task pause/cancel
 semantics, role system or coordinator-generation protocol is added.
 
+Lease expiry, action delivery and disconnect are covered by
+`tests/externalControl.test.ts` and `tests/agentRuntime.test.ts`. Browser
+verification on an isolated HTTP instance covered the banner without a custom
+panel, a service-defined pause action, disconnect, input and explicit reconnect.
+
 ## Garden Integration
 
 Garden's owner implements its AgentExecutor client; no Garden code is changed
