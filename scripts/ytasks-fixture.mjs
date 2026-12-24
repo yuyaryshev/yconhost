@@ -18,6 +18,7 @@ const { LogStore } = await fromDist("logStore.js");
 const { loadSettings } = await fromDist("settings.js");
 const { FakeTerminalFactory } = await fromDist("terminal.js");
 const { writeAgentJson } = await fromDist("agentFiles.js");
+const { defaultPinnedText } = await fromDist("folders/codexes.mjs");
 const token = fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf8").trim() : crypto.randomBytes(32).toString("hex");
 if (!fs.existsSync(tokenFile)) fs.writeFileSync(tokenFile, `${token}\n`, { flag: "wx", mode: 0o600 });
 const dataDir = fs.mkdtempSync(path.join(root, "state-"));
@@ -30,7 +31,7 @@ const observed = new Map();
 const admissions = [];
 for (const [id, session_id] of Object.entries(sessions)) {
   const row = manager.registerConsole({ id, name: id, project: settings.codexContexts.projectName, cwd: root, command: `ycodex resume ${session_id}`, noRun: false,
-    sourceValues: { session_id }, pinnedVariables: { work_dir: root, project_dir: root, session_id }, pinned_text: 'Work dir: "{{work_dir}}"\nProject dir: "{{project_dir}}"\nSession ID: {{session_id}}', start: id !== "fixture-wake" });
+    sourceValues: { session_id }, pinnedVariables: { work_dir: root, project_dir: root, session_id }, pinned_text: defaultPinnedText, start: id !== "fixture-wake" });
   row.runtimeConnected = true;
   observed.set(id, { occupancy: "free", canAccept: true });
 }

@@ -1130,7 +1130,7 @@ function TerminalPane({
   const canRestart = !isReadonly && consoleRecord.status !== "idle" && consoleRecord.status !== "exited";
   const terminalBackground = consoleRecord.backgroundColor?.[theme] ?? terminalThemes[theme].background;
   const codexGuiUrl = codexThreadLink(consoleRecord);
-  const pinned = <PinnedText key={consoleRecord.id} consoleId={consoleRecord.id} cwd={consoleRecord.cwd} text={consoleRecord.pinned_text} variables={consoleRecord.pinnedVariables} />;
+  const pinned = <PinnedText key={`pinned-${consoleRecord.id}`} consoleId={consoleRecord.id} cwd={consoleRecord.cwd} text={consoleRecord.pinned_text} variables={consoleRecord.pinnedVariables} />;
 
   const gathering = consoleRecord.gatherErrors !== false;
   const unread = useMemo(() => gathering ? unreadCards(cards, consoleRecord.readCardHashes) : [], [cards, consoleRecord.readCardHashes, gathering]);
