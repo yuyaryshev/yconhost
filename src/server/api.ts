@@ -9,6 +9,8 @@ import { pinnedActions, pinnedActionRevision } from "../shared/pinnedActions.js"
 import { launchPinnedAction } from "./pinnedActions.js";
 import { installAgentApi } from "./agentApi.js";
 import { isTempProject, TEMP_PROJECT } from "../shared/consoleProjects.js";
+import { installYTasksProxy, type YTasksProxyConfig } from "./ytasksProxy.js";
+import { installTaskDelivery, type TaskDeliveryConfig } from "./taskDelivery.js";
 
 const ownerFolderAction: express.RequestHandler = (req, res, next) => {
   const origin = req.get("origin");
@@ -19,11 +21,13 @@ const ownerFolderAction: express.RequestHandler = (req, res, next) => {
   next();
 };
 
-export function createApp(manager: ConsoleManager, options: { folders?: FolderService; launchPinnedAction?: typeof launchPinnedAction } = {}): express.Express {
+export function createApp(manager: ConsoleManager, options: { folders?: FolderService; launchPinnedAction?: typeof launchPinnedAction; ytasks?: YTasksProxyConfig; taskDelivery?: TaskDeliveryConfig } = {}): express.Express {
   const app = express();
   const folders = options.folders ?? new FolderService(manager);
   app.locals.folders = folders;
   app.use(express.json({ limit: "1mb" }));
+  installYTasksProxy(app, options.ytasks);
+  installTaskDelivery(app, manager, options.taskDelivery);
   const runtime = installAgentApi(app, manager, folders);
   const manualConsole = (body: any, register = false, agent = false) => {
     if (body.pinned_text !== undefined && (typeof body.pinned_text !== "string" || body.pinned_text.length > 65536)) throw new Error("pinned_text must be a string of at most 64 KiB");

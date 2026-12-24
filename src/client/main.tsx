@@ -20,6 +20,7 @@ import type { NativeWindowState, ProjectSummary } from "../server/types.js";
 import type { FolderCapabilities } from "../server/folderTypes.js";
 import { FolderEntryDialog, FolderSettingsDialog, requestJson } from "./FolderDialogs.js";
 import { AgentConsoleControls, AgentCreateDialog, ExternalControlPanel, RuntimeSettingsDialog } from "./RuntimePanels.js";
+import { YTasksBoard, YTasksCard, YTasksRecent } from "./YTasks.js";
 
 type ConsoleRecord = {
   runtimeAgent?: boolean;
@@ -143,6 +144,27 @@ function App() {
   const [runtimeDialogTarget, setRuntimeDialogTarget] = useState<{ mode: "create" | "settings"; version: number }>();
   const entryDialog = useDialogStore();
   const folderSettingsDialog = useDialogStore();
+  const ytasksBoard = useDialogStore();
+  const ytasksCard = useDialogStore();
+  const [ytasksEnabled, setYTasksEnabled] = useState(false);
+  const [taskTarget, setTaskTarget] = useState<{ id: number; fromBoard: boolean }>();
+  useEffect(() => {
+    const abort = new AbortController();
+    void fetch("/api/ytasks/status", { signal: abort.signal }).then(response => response.json()).then(value => setYTasksEnabled(value.enabled === true)).catch(() => undefined);
+    return () => abort.abort();
+  }, []);
+  const openTask = (id: number, fromBoard: boolean) => {
+    setTaskTarget({ id, fromBoard });
+    if (fromBoard) ytasksBoard.hide();
+    ytasksCard.show();
+  };
+  const openTaskConsole = (id: string) => {
+    const console = consoles.find(item => item.id === id);
+    if (!console) return;
+    setSelectedId(id);
+    setCollapsedProjects(current => { const next = new Set(current); next.delete(console.project); return next; });
+    ytasksCard.hide(); ytasksBoard.hide();
+  };
   const [entryTarget, setEntryTarget] = useState<{ project: string; id?: string; operation?: "create" | "new"; version: number }>();
   const [folderSettingsTarget, setFolderSettingsTarget] = useState<{ project?: string; version: number }>();
   const selected = consoles.find((item) => item.id === selectedId);
@@ -423,6 +445,7 @@ function App() {
             yconhost
           </h1>
           <div className="header-actions">
+            <Button className="ytasks-open" onClick={ytasksBoard.show}>YTasks</Button>
             <Button className="icon-button" onClick={createDefaultConsole} title="Create cmd console">
               +
             </Button>
@@ -545,6 +568,7 @@ function App() {
                 debugMode={debugMode}
                 theme={theme}
                 touchMode={touchMode}
+                taskBand={ytasksEnabled ? <YTasksRecent key={selected.id} consoleId={selected.id} onOpen={id => openTask(id, false)} /> : undefined}
                 onTouchModeChange={setTouchMode}
                 onChanged={refresh}
                 onRename={renameConsole}
@@ -663,6 +687,8 @@ function App() {
       {folderSettingsTarget ? <FolderSettingsDialog key={folderSettingsTarget.version} dialog={folderSettingsDialog} project={folderSettingsTarget.project} onSaved={refresh} /> : null}
       {runtimeDialogTarget?.mode === "create" ? <AgentCreateDialog key={runtimeDialogTarget.version} dialog={runtimeDialog} onCreated={async id => { await refresh(); setSelectedId(id); setCollapsedProjects(new Set()); }} /> : null}
       {runtimeDialogTarget?.mode === "settings" ? <RuntimeSettingsDialog key={runtimeDialogTarget.version} dialog={runtimeDialog} /> : null}
+      <YTasksBoard dialog={ytasksBoard} onOpen={id => openTask(id, true)} onConsole={openTaskConsole} />
+      {taskTarget ? <YTasksCard key={taskTarget.id} dialog={ytasksCard} taskId={taskTarget.id} onConsole={openTaskConsole} onBack={taskTarget.fromBoard ? () => { ytasksCard.hide(); ytasksBoard.show(); } : undefined} /> : null}
     </main>
   );
 }
@@ -1054,6 +1080,7 @@ function TerminalPane({
   debugMode,
   theme,
   touchMode,
+  taskBand,
   onTouchModeChange,
   onChanged,
   onRename,
@@ -1068,6 +1095,7 @@ function TerminalPane({
   debugMode: boolean;
   theme: AppTheme;
   touchMode: boolean;
+  taskBand?: React.ReactNode;
   onTouchModeChange: (enabled: boolean) => void;
   onChanged: () => Promise<void>;
   onRename: (id: string, name: string) => Promise<void>;
@@ -1102,6 +1130,7 @@ function TerminalPane({
   const canRestart = !isReadonly && consoleRecord.status !== "idle" && consoleRecord.status !== "exited";
   const terminalBackground = consoleRecord.backgroundColor?.[theme] ?? terminalThemes[theme].background;
   const codexGuiUrl = codexThreadLink(consoleRecord);
+  const pinned = <PinnedText key={consoleRecord.id} consoleId={consoleRecord.id} cwd={consoleRecord.cwd} text={consoleRecord.pinned_text} variables={consoleRecord.pinnedVariables} />;
 
   const gathering = consoleRecord.gatherErrors !== false;
   const unread = useMemo(() => gathering ? unreadCards(cards, consoleRecord.readCardHashes) : [], [cards, consoleRecord.readCardHashes, gathering]);
@@ -1417,7 +1446,7 @@ function TerminalPane({
       {nativeError ? <div role="alert">{nativeError}</div> : null}
       {!isReadonly ? <ExternalControlPanel key={`control-${consoleRecord.id}`} consoleId={consoleRecord.id} /> : null}
       {consoleRecord.runtimeAgent ? <AgentConsoleControls key={`agent-${consoleRecord.id}`} consoleId={consoleRecord.id} onChanged={onChanged} processActive={canRestart} /> : null}
-      <PinnedText key={consoleRecord.id} consoleId={consoleRecord.id} cwd={consoleRecord.cwd} text={consoleRecord.pinned_text} variables={consoleRecord.pinnedVariables} />
+      {taskBand ? <div className="ytasks-console-band">{pinned}{taskBand}</div> : pinned}
       {!cardsCollapsed ? <CardsPanel cards={filteredCards} /> : null}
       <div className="terminal-stage" ref={stageRef} hidden={consoleRecord.runtimeAgent && !canRestart}>
         <div ref={hostRef} className="terminal-host" hidden={!isReadonly && !canRestart} inert={Boolean(screenSelection)} />

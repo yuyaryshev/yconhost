@@ -75,6 +75,13 @@ export class ConsoleManager {
 
   runtimeAvailable(): boolean { return this.terminalFactory.connected !== false; }
 
+  async hasTaskDeliveryRun(consoleId: string, sessionId: string): Promise<boolean> {
+    if (!this.runtimeAvailable()) return true;
+    const runs = await this.terminalFactory.listRuns?.();
+    return !this.runtimeAvailable() || Boolean(runs?.some(run => !run.expired && run.status !== "exited" &&
+      (run.consoleId === consoleId || run.definition.command?.toLowerCase().includes(sessionId.toLowerCase()))));
+  }
+
   private async restoreRuntime(): Promise<void> {
     if (!this.terminalFactory.listRuns || !this.terminalFactory.attach || this.disposed) return;
     await this.configureRuntime();

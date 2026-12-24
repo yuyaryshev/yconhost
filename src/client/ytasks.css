@@ -1,0 +1,118 @@
+.ytasks-open {
+  min-height: 32px;
+  padding: 4px 9px;
+  border: 1px solid var(--success);
+  border-radius: 5px;
+  background: var(--surface-bg);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.ytasks-console-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  background: var(--panel-bg);
+  border-bottom: 1px solid var(--border);
+}
+.ytasks-console-band .pinned-text { grid-column: 1; margin: 0; border: 0; background: none; }
+.ytasks-recent { grid-column: 3; min-width: 0; padding: 4px 8px; align-self: start; }
+.ytasks-recent > small, .ytasks-occupancy { color: var(--text-muted); font-size: 12px; }
+.ytasks-occupancy { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.ytasks-occupancy i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.ytasks-occupancy[data-occupancy="free"] { color: var(--success); }
+.ytasks-occupancy[data-occupancy="busy"] { color: var(--warning); }
+.ytasks-recent-row {
+  width: 100%;
+  min-height: 24px;
+  display: grid;
+  grid-template-columns: minmax(85px, auto) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 3px 7px;
+  text-align: left;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+.ytasks-recent-row[data-status="running"] { background: color-mix(in srgb, var(--success) 15%, transparent); }
+.ytasks-recent-row:hover { background: var(--surface-bg-hover); }
+.ytasks-recent-row > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ytasks-status { display: inline-flex; gap: 6px; align-items: center; color: var(--text-muted); font-weight: 600; }
+.ytasks-status[data-status="running"], .ytasks-status[data-status="review"] { color: var(--info); }
+.ytasks-status[data-status="waiting"], .ytasks-status[data-status="queued"] { color: var(--warning); }
+.ytasks-status[data-status="blocked"], .ytasks-status[data-status="cancelled"] { color: var(--danger); }
+.ytasks-status[data-status="done"] { color: var(--success); }
+
+.dialog.ytasks-dialog {
+  border: 1px solid var(--border-strong);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  z-index: 1001;
+  min-width: 0;
+  font-size: 14px;
+}
+.dialog.ytasks-board { width: min(1160px, calc(100vw - 32px)); }
+.dialog.ytasks-card { width: min(760px, calc(100vw - 32px)); }
+.ytasks-dialog + .backdrop, .backdrop:has(+ .ytasks-dialog) { z-index: 1000; }
+.ytasks-title { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+.ytasks-title h2 { flex: 1 1 160px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.ytasks-title h2 span { color: var(--text-muted); margin-right: 10px; font-weight: normal; }
+.ytasks-board .ytasks-title h2 span { border-left: 1px solid var(--border); padding-left: 12px; font-size: 0.86em; }
+.ytasks-filters { display: grid; grid-template-columns: minmax(140px, 1.5fr) repeat(3, minmax(110px, 1fr)) auto; gap: 8px; }
+.ytasks-filters > * { width: 100%; min-width: 0; }
+.ytasks-accent { border-color: var(--success); }
+.ytasks-table-scroll { overflow-x: auto; }
+.ytasks-table { width: 100%; min-width: 610px; border-collapse: collapse; table-layout: fixed; }
+.ytasks-table td, .ytasks-table th { text-align: left; padding: 6px 9px; border-block-end: 1px solid var(--border); overflow-wrap: anywhere; }
+.ytasks-table thead th { background: var(--surface-bg); }
+.ytasks-table thead th:first-child { width: 31%; }
+.ytasks-table thead th:nth-child(2) { width: 16%; }
+.ytasks-table thead th:nth-child(5) { width: 16%; }
+.ytasks-table thead th:last-child { width: 10%; }
+.ytasks-table tr[data-status="running"] { background: color-mix(in srgb, var(--success) 10%, transparent); }
+.ytasks-group th { background: var(--surface-bg-active); }
+.ytasks-group button, .ytasks-title-link, .ytasks-text-button { margin: 0; padding: 0; border: none; color: inherit; background: transparent; text-align: left; overflow-wrap: anywhere; }
+.ytasks-group button { width: 100%; font-weight: 650; }
+.ytasks-title-link { width: 100%; }
+.ytasks-title-link > span { color: var(--text-muted); margin-inline-end: 8px; }
+.ytasks-title-link:hover { text-decoration: underline; }
+.ytasks-text-button { color: var(--success); text-decoration: underline; }
+.ytasks-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--text-muted); }
+.ytasks-create { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.ytasks-create-description, .ytasks-create .dialog-actions { grid-column: 1 / -1; }
+.ytasks-create label, .ytasks-action label { min-width: 0; }
+
+.ytasks-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.ytasks-facts > div:not(:first-child) { border-left: 1px solid var(--border); padding-left: 12px; }
+.ytasks-facts dt, .ytasks-card time, .ytasks-card small { color: var(--text-muted); }
+.ytasks-facts dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+.ytasks-lite { display: flex; justify-content: space-between; gap: 8px; }
+.ytasks-lite a { color: var(--success); }
+.ytasks-section { border-top: 1px solid var(--border); padding-top: 8px; }
+.ytasks-section h3, .ytasks-section h4, .ytasks-section p { margin: 0 0 5px; }
+.ytasks-section h3 small { margin-left: 10px; font-weight: normal; }
+.ytasks-section p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ytasks-section progress { display: block; width: 100%; height: 10px; margin: 7px 0; accent-color: var(--success); }
+.ytasks-steps, .ytasks-messages, .ytasks-history { margin: 6px 0 0; padding: 0; list-style: none; }
+.ytasks-steps li, .ytasks-history li { display: flex; gap: 8px; margin-bottom: 4px; }
+.ytasks-steps li[data-done="true"] > span { color: var(--success); }
+.ytasks-messages li { margin-bottom: 8px; }
+.ytasks-messages small { margin-left: 10px; color: var(--warning); }
+.ytasks-action { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
+.ytasks-action textarea { flex: 1 1 210px; min-width: 0; }
+.ytasks-progress-fields { display: flex; gap: 8px; }
+.ytasks-progress-fields input { width: 92px; }
+.ytasks-notifications { list-style: none; margin: 0; padding: 0; }
+.ytasks-notifications li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.ytasks-notifications li > :first-child { flex: 1 1 260px; min-width: 0; }
+.ytasks-notifications time, .ytasks-notifications small { color: var(--text-muted); }
+
+@media (max-width: 760px) {
+  .ytasks-console-band { grid-template-columns: minmax(0, 1fr); }
+  .ytasks-recent { grid-column: 1; }
+  .ytasks-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ytasks-filters > :first-child, .ytasks-create { grid-column: 1 / -1; }
+  .ytasks-create { grid-template-columns: minmax(0, 1fr); }
+}

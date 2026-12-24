@@ -1,0 +1,20 @@
+export type TaskActor = { id: string; name: string; consoleId: string | null };
+export type TaskStep = { title: string; done: boolean };
+export type TaskProgress = { done?: number | null; total?: number | null; summary: string; steps?: TaskStep[] };
+export type TaskRow = {
+  id: number; type: "ordinary" | "lite"; title: string; description: string; project: string;
+  reporter: TaskActor; assignee: TaskActor; status: string; statusLabel: string; revision: number;
+  createdAt: string; updatedAt: string; progress: TaskProgress | null; result: string | null;
+  phase: string | null; url: string | null; allowedActions: string[];
+};
+export type TaskMessage = { id: number; author: TaskActor; kind: string; text: string; replyTo: number | null; blocking: boolean; answered: boolean; createdAt: string };
+export type TaskEvent = { id: number; kind: string; actor: TaskActor; taskId: number; requestId: string; createdAt: string; data: Record<string, unknown> };
+export type TaskDetail = { task: TaskRow; messages: TaskMessage[]; events: TaskEvent[] };
+export type TaskHistory = { events: TaskEvent[]; calls: { callId: string; method: string; requestId: string; createdAt: string }[]; total: number; limit: number; offset: number };
+export type TaskBoard = { tasks: TaskRow[]; total: number; limit: number; offset: number; actors: TaskActor[]; projects: string[]; statuses: { id: string; label: string }[]; allowedActions: string[] };
+export type TaskInbox = { items: { id: number; taskId: number; kind: string; text: string; createdAt: string; readAt: string | null }[]; total: number; limit: number; offset: number };
+export type TaskOccupancy = "sleeping" | "free" | "busy" | "unknown";
+export type TaskDeliveryState = {
+  consoleId: string; occupancy: TaskOccupancy; sessionId: string | null; generation: string | null;
+  observedAt: string; canAccept: boolean; canWake: boolean; reason?: string; turnId?: string; correlation?: string;
+};
