@@ -7,7 +7,7 @@ import { Button, Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@a
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { selectProjectConsoles } from "./projectConsoles.js";
-import { isWindowsTerminalReply } from "./terminalInput.js";
+import { isWindowsTerminalReply, restoreConptyMouse } from "./terminalInput.js";
 import { currentScreenText } from "./terminalScreen.js";
 import { ScreenSelection, type ScreenSnapshot } from "./ScreenSelection.js";
 import { PinnedText } from "./PinnedTextPanel.js";
@@ -1188,13 +1188,21 @@ function TerminalPane({
     const fit = new FitAddon();
     fitRef.current = fit;
     terminal.loadAddon(fit);
-    terminal.open(hostRef.current!);
+    const host = hostRef.current!;
+    terminal.open(host);
     const wheelToPage = (event: WheelEvent) => {
-      if (!scrollRef.current) return;
-      scrollRef.current.scrollTop += event.deltaY;
+      const page = scrollRef.current;
+      if (!page || !event.deltaY) return;
+      const appHandlesWheel = terminal.modes.mouseTrackingMode !== "none" || terminal.buffer.active.type === "alternate";
+      if (!terminal.options.disableStdin && appHandlesWheel && !event.shiftKey) return;
+      // Without scrollback xterm would turn a normal shell's wheel into arrow keys.
+      event.stopPropagation();
+      if (event.ctrlKey || event.metaKey) return;
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? page.clientHeight : 1;
+      page.scrollTop += event.deltaY * unit;
       event.preventDefault();
     };
-    hostRef.current?.addEventListener("wheel", wheelToPage, { passive: false });
+    host.addEventListener("wheel", wheelToPage, { passive: false, capture: true });
     const helperTextarea = hostRef.current?.querySelector(".xterm-helper-textarea");
     helperTextarea?.setAttribute("id", `terminal-input-${consoleRecord.id}`);
     helperTextarea?.setAttribute("name", "terminalInput");
@@ -1233,7 +1241,8 @@ function TerminalPane({
         if (message.type === "snapshot") {
           runId = message.runId; sequence = message.sequence ?? 0;
           terminal.reset(); terminal.resize(message.cols, message.rows);
-          terminal.write(message.output, () => {
+          const output = runId && !isReadonly ? restoreConptyMouse(message.output) : message.output;
+          terminal.write(output, () => {
             if (disposed || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) return;
             terminal.options.disableStdin = isReadonly || consoleRecord.runtimeAgent === true;
             setScreenReady(true); setNativeError(""); sendResize();
@@ -1276,7 +1285,7 @@ function TerminalPane({
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       window.removeEventListener("resize", sendResize);
       socketRef.current?.close();
-      hostRef.current?.removeEventListener("wheel", wheelToPage);
+      host.removeEventListener("wheel", wheelToPage, true);
       terminal.dispose();
       terminalRef.current = null;
       fitRef.current = null;
