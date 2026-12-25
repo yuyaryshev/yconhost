@@ -14,7 +14,10 @@ Never restart `yconhost-terminal-host` for an HTTP/UI deployment.
 
 Development builds and verification state belong under
 `data/agent-runtime-verification`, not production `dist` or the main state.
-Production deployment requires the owner's confirmation after verification.
+As of 2026-12-25, the owner authorizes deploying verified changes and restarting
+the HTTP server as needed without asking again. Preserve running consoles:
+check their PIDs and run IDs before and after deployment. If the update could
+interrupt a console, stop before deployment and ask the owner first.
 
 ## Selection And Accounts
 
