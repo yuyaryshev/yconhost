@@ -31,9 +31,30 @@ The app shell is viewport-constrained, so there is no outer page scrollbar.
 
 On narrow screens, the header controls wrap and the body columns stack, retaining
 the same single scroll container. Modal dialogs remain outside the shell's
-stacking context. Terminal wheel handling, initial console selection and the
+stacking context. Ordinary shell wheel handling, initial console selection and the
 Scroll to terminal button all target the shared body; stopped consoles use their
 command surface as the terminal destination too.
+
+### Mouse wheel after reconnect (2026-12-25)
+
+Applications that request mouse tracking receive the wheel via xterm. ConPTY
+enables modes 1003 and 1006 together, but the serialized screen restores only
+1003. On a managed snapshot the client restores SGR encoding too, so xterm
+emits text reports through the existing input channel, including after switching
+consoles. No-button pointer movement is not submitted as user input. Alternate
+screens without tracking retain xterm's normal wheel handling.
+
+Shift+wheel scrolls the shared body over a TUI. Ordinary shells without mouse
+tracking and read-only terminals scroll that body directly, without synthesizing
+history keys. Verified with Playwright and an isolated yopenconsole process:
+the old client delivered no wheel input after reattaching, the corrected client
+delivered one Windows wheel record in each direction and no keys to a plain shell.
+
+Deployed the client-only wheel fix on 4011 (`index-Dd7mmBnG.js`) over the
+existing header fix, without changing HTTP or terminal-host. All 12 active
+PID/runId pairs matched. Playwright observed SGR 64 and 65 from the live UI
+with outgoing terminal input and resizing blocked. Previous index and inventories:
+`data/deploy-backups/wheel-20261225-103609`.
 
 ### Verification, 2026-10-31
 

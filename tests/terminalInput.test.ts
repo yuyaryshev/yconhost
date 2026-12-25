@@ -1,7 +1,13 @@
 import { expect, it } from "vitest";
-import { isWindowsTerminalReply, restoreConptyMouse } from "../src/client/terminalInput.js";
+import { isPassiveMouseMove, isWindowsTerminalReply, restoreConptyMouse } from "../src/client/terminalInput.js";
 import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
+
+it("excludes only passive SGR motion from console input", () => {
+  for (const code of [35, 39, 43, 51, 63]) expect(isPassiveMouseMove("\x1b[<" + code + ";132;20M")).toBe(true);
+  for (const code of [0, 1, 2, 32, 33, 34, 64, 65, 80, 81]) expect(isPassiveMouseMove("\x1b[<" + code + ";132;20M")).toBe(false);
+  expect(isPassiveMouseMove("text\x1b[<35;132;20M")).toBe(false);
+});
 
 it("restores SGR wheel reporting when reattaching to a serialized ConPTY screen", async () => {
   const terminal = new headless.Terminal({ allowProposedApi: true, scrollback: 0 });

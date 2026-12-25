@@ -7,7 +7,7 @@ import { Button, Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@a
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { selectProjectConsoles } from "./projectConsoles.js";
-import { isWindowsTerminalReply, restoreConptyMouse } from "./terminalInput.js";
+import { isPassiveMouseMove, isWindowsTerminalReply, restoreConptyMouse } from "./terminalInput.js";
 import { currentScreenText } from "./terminalScreen.js";
 import { ScreenSelection, type ScreenSnapshot } from "./ScreenSelection.js";
 import { PinnedText } from "./PinnedTextPanel.js";
@@ -1211,7 +1211,7 @@ function TerminalPane({
     terminalRef.current = terminal;
 
     const sendInput = (data: string) => {
-      if (isReadonly || consoleRecord.runtimeAgent || isWindowsTerminalReply(consoleRecord.shell, data)) return;
+      if (isReadonly || consoleRecord.runtimeAgent || isWindowsTerminalReply(consoleRecord.shell, data) || isPassiveMouseMove(data)) return;
       if (socketRef.current?.readyState === WebSocket.OPEN) {
         socketRef.current.send(JSON.stringify({ type: "input", consoleId: consoleRecord.id, data }));
       } else {
