@@ -95,6 +95,7 @@ function showsUserMessage(history: string, text: string): boolean {
 interface TextOperation {
   data: string;
   automaticSessionId?: string;
+  beforeConfirmation?: () => Promise<void>;
   waitForUserConfirmation: boolean;
   codex: boolean;
   runId?: string;
@@ -159,6 +160,11 @@ async function withSavedDraft(options: TextOperation, before: ComposerScreen, se
     else if (current.ready && current.sessionId === before.sessionId && current.empty) {
       await options.write(lines.length === 1 ? "\x19" : paste(lines.join("\n")));
       restored = Boolean(await observe(options, matches, 1200));
+      if (restored && lines.length > 1) {
+        // A human Enter immediately after return must not extend a paste burst.
+        await new Promise(resolve => setTimeout(resolve, 250));
+        restored = matches(await codexComposer(await options.read()));
+      }
     }
   } catch { /* No retry: a transport failure can follow an accepted yank. */ }
   return { ...outcome, draftRestored: restored, message: outcome.message + (restored
@@ -193,9 +199,10 @@ export async function writeConsoleText(options: TextOperation): Promise<ConsoleW
       // A rendered paste is not enough: let the TUI leave its paste-burst window,
       // then recheck ownership before sending exactly one confirmation key.
       await new Promise(resolve => setTimeout(resolve, 250));
+      await options.beforeConfirmation?.();
       const current = await codexComposer(await options.read());
       if (before.sessionId && current.sessionId !== before.sessionId) return result("unconfirmed", "none", "Session changed; no Enter sent.");
-      if (options.automaticSessionId && (current.sessionId !== options.automaticSessionId || current.status !== "ready")) return result("unconfirmed", "none", "Session or status changed after paste; no Enter was sent.");
+      if (options.automaticSessionId && (current.sessionId !== options.automaticSessionId || current.status !== "ready" || current.queue)) return result("unconfirmed", "none", "Session or status changed after paste; no Enter was sent.");
       if (!current.ready || current.draft !== pasted.draft || !matchesDraft(current.draft, text)) return result("unconfirmed", "none", "The composer changed before confirmation. No submit key was sent; inspect it manually.");
       submitKeySent = true;
       await options.write("\r");

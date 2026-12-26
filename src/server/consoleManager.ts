@@ -655,7 +655,12 @@ export class ConsoleManager {
     this.persist();
   }
 
-  async writeText(id: string, data: string, waitForUserConfirmation: boolean, automation?: { sessionId: string; check: () => void }): Promise<ConsoleWriteResult> {
+  async writeText(id: string, data: string, waitForUserConfirmation: boolean, automation?: {
+    sessionId: string;
+    check: () => void;
+    beforeFirstWrite?: () => void;
+    beforeConfirmation?: () => Promise<void>;
+  }): Promise<ConsoleWriteResult> {
     if (typeof data !== "string" || typeof waitForUserConfirmation !== "boolean") throw new Error("data must be a string and waitForUserConfirmation must be boolean");
     if (!automation) this.manualInput(id);
     const item = this.requireConsole(id, true);
@@ -670,10 +675,21 @@ export class ConsoleManager {
       automation?.check();
     };
     try {
+      let firstWrite = true;
       return await writeConsoleText({ data, waitForUserConfirmation, runId, automaticSessionId: automation?.sessionId,
+        beforeConfirmation: automation?.beforeConfirmation,
         codex: !item.record.runtimeAgent && hasCodexCommand(item.record),
         read: async () => { assertCurrent(); const screen = await this.terminalScreen(id); assertCurrent(); return screen; },
-        write: async text => { assertCurrent(); await session.write(text); assertCurrent(); item.record.lastInputAt = session.lastInputAt ?? new Date().toISOString(); item.record.updatedAt = item.record.lastInputAt; this.persist(); }
+        write: async text => {
+          assertCurrent();
+          if (firstWrite) automation?.beforeFirstWrite?.();
+          firstWrite = false;
+          await session.write(text);
+          assertCurrent();
+          item.record.lastInputAt = session.lastInputAt ?? new Date().toISOString();
+          item.record.updatedAt = item.record.lastInputAt;
+          this.persist();
+        }
       });
     } finally { this.inputOperations.delete(id); }
   }

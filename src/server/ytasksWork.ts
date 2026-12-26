@@ -94,7 +94,6 @@ export class YTasksWork {
     const lease = this.leases.get(id);
     if (!lease) return;
     this.leases.delete(id);
-    this.consumed.add(lease.deliveryId);
     const binding = this.control.get(id).binding;
     if (binding?.serviceId === service && binding.runId === lease.runId) this.control.release(id, lease.runId, binding.id);
     this.save();
@@ -142,6 +141,65 @@ export class YTasksWork {
     return snapshot(await response.json(), this.now());
   }
 
+  // Delivery belongs to an offer, not to the lifetime of the console. An
+  // existing user run never gets a lease, a control binding or a close timer.
+  private async deliver(item: Work, row: ConsoleRecord, lease?: Lease) {
+    const { id, runId, lastInputAt } = row;
+    if (item.status !== "queued" || this.consumed.has(item.deliveryId) || !runId || !row.pid) return;
+    const nativeId = lease?.nativeId ?? workSession(row, item.sessionId);
+    if (!nativeId) return;
+    let interrupted = false;
+    let attempted = false;
+    let observedAt = this.lastSnapshot;
+    const current = () => !interrupted && row.runId === runId && !!row.pid && (row.status === "running" || row.status === "ready")
+      && (attempted || row.lastInputAt === lastInputAt) && this.leases.get(id) === lease
+      && this.eligible(row, item.sessionId, nativeId) && (lease || !this.control.get(id).binding);
+    if (!current()) return;
+    const detach = this.manager.onIntervention(target => { if (target === id) interrupted = true; });
+    const stillAssigned = async () => {
+      const latest = await this.readWork();
+      const next = latest.work.get(id);
+      if (latest.at < observedAt || next?.status !== "queued" || next.taskId !== item.taskId ||
+          next.sessionId !== item.sessionId || next.deliveryId !== item.deliveryId) return false;
+      observedAt = latest.at;
+      return true;
+    };
+    try {
+      const screen = await codexComposer(await this.manager.terminalScreen(id, false));
+      if (screen.sessionId !== nativeId || composerOccupancy(screen) !== "free" || !current()) return;
+      if (!await stillAssigned() || !current()) return;
+      // writeText holds the existing per-console input lock and reads the
+      // actual composer again. A refusal before the first write is retryable.
+      const result = await this.manager.writeText(id, item.signal, false, {
+        sessionId: nativeId,
+        check: () => {
+          if (!current() || this.now() - observedAt > 10_000) throw Error("YTasks delivery no longer current");
+        },
+        beforeFirstWrite: () => {
+          if (this.consumed.has(item.deliveryId)) throw Error("YTasks delivery already attempted");
+          this.consumed.add(item.deliveryId);
+          if (lease) lease.writing = true;
+          this.save();
+          attempted = true;
+        },
+        beforeConfirmation: async () => {
+          if (!await stillAssigned()) throw Error("YTasks assignment changed before Enter");
+        }
+      });
+      if (!attempted) return;
+      if (result.status !== "submitted" && result.status !== "queued") {
+        console.warn("[ytasks] signal not confirmed; no retry", id, item.taskId, result.status);
+        if (lease) this.release(id);
+        return;
+      }
+      if (lease && this.leases.get(id) === lease) {
+        lease.writing = false;
+        lease.lastInputAt = row.lastInputAt;
+        this.save();
+      }
+    } finally { detach(); }
+  }
+
   private async reconcile(lease: Lease, item?: Work) {
     if (this.stopped) return;
     const id = lease.consoleId;
@@ -161,49 +219,28 @@ export class YTasksWork {
       this.save();
     }
     this.banner(lease);
-    if (row.status === "starting" || (item ? item.status !== "queued" || this.consumed.has(item.deliveryId) : this.now() < lease.closeAt!)) return;
+    if (item) return this.deliver(item, row, lease);
+    if (row.status === "starting" || this.now() < lease.closeAt!) return;
     const lastOutputAt = row.lastOutputAt;
     const screen = await codexComposer(await this.manager.terminalScreen(id, false));
     if (!owns() || this.now() - this.lastSnapshot > 10_000 || screen.sessionId !== lease.nativeId || composerOccupancy(screen) !== "free") return;
-    if (!item) {
-      // The snapshot above may have taken time. Check for a newly assigned
-      // task and for local intervention again before closing this exact run.
-      let latest;
-      try { latest = await this.readWork(); }
-      catch {
-        lease.closeAt = undefined;
-        this.save();
-        return;
-      }
-      if (latest.at < this.lastSnapshot || !owns() || lease.lastInputAt !== row.lastInputAt) return;
-      if (latest.work.has(id)) {
-        lease.closeAt = undefined;
-        this.save();
-        return;
-      }
-      if (row.lastOutputAt !== lastOutputAt) return;
-      this.release(id);
-      this.manager.stop(id);
+    // Recheck the assignment and local intervention after reading the screen.
+    let latest;
+    try { latest = await this.readWork(); }
+    catch {
+      lease.closeAt = undefined;
+      this.save();
       return;
     }
-    // Journal before the first PTY write. A crash or uncertain ACK never
-    // authorizes a second paste or Enter for the same delivery.
-    this.consumed.add(item.deliveryId);
-    lease.writing = true;
-    this.save();
-    const result = await this.manager.writeText(id, item.signal, false, {
-      sessionId: lease.nativeId,
-      check: () => { if (!owns()) throw Error("Temporary ownership lost"); }
-    });
-    if (this.leases.get(id) !== lease) return;
-    if (result.status !== "submitted" && result.status !== "queued") {
-      console.warn("[ytasks] signal not confirmed; no retry", id, item.taskId, result.status);
-      this.release(id);
+    if (latest.at < this.lastSnapshot || !owns() || lease.lastInputAt !== row.lastInputAt) return;
+    if (latest.work.has(id)) {
+      lease.closeAt = undefined;
+      this.save();
       return;
     }
-    lease.writing = false;
-    lease.lastInputAt = row.lastInputAt;
-    this.save();
+    if (row.lastOutputAt !== lastOutputAt) return;
+    this.release(id);
+    this.manager.stop(id);
   }
 
   async poll() {
@@ -216,10 +253,13 @@ export class YTasksWork {
       this.lastSnapshot = at;
       this.failed = false;
       const rows = this.manager.list();
-      for (const item of work.values()) {
+      await Promise.all([...work.values()].map(async item => {
         const row = rows.find(record => record.id === item.consoleId);
-        if (row && !this.leases.has(row.id)) await this.wake(item, row);
-      }
+        if (!row || this.leases.has(row.id)) return;
+        if (!liveConsole(row)) return this.wake(item, row);
+        try { await this.deliver(item, row); }
+        catch { console.warn("[ytasks] live delivery check failed", row.id); }
+      }));
       await Promise.all([...this.leases.values()].map(async lease => {
         try { await this.reconcile(lease, work.get(lease.consoleId)); }
         catch { console.warn("[ytasks] check failed, not closing", lease.consoleId); }

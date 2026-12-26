@@ -114,7 +114,7 @@ it("rechecks the assignment after reading the screen and renews the whole window
   expect(f.factory.sessions[0].killed).toBe(true);
 });
 
-it.each(["raw", "MCP", "disconnect", "restart"])("relinquishes the run permanently after %s", async mode => {
+it.each(["raw", "MCP", "disconnect", "restart"])("relinquishes temporary ownership after %s and never closes the user run", async mode => {
   const f = fixture();
   await f.step();
   f.state.items = [];
@@ -129,9 +129,13 @@ it.each(["raw", "MCP", "disconnect", "restart"])("relinquishes the run permanent
   await f.step(hour);
   f.state.items = [assignment()];
   await f.step();
-  expect(f.enterCount()).toBe(1);
+  expect(f.enterCount()).toBe(mode === "raw" || mode === "MCP" ? 2 : 1);
   expect(f.factory.sessions.at(-1)?.killed).toBe(false);
   expect(f.control.get(id).binding).toBeUndefined();
+  f.state.items = [];
+  await f.step();
+  await f.step(hour);
+  expect(f.factory.sessions.at(-1)?.killed).toBe(false);
 });
 
 it("requires a fresh window after a failed poll and never closes a busy or mismatched TUI", async () => {
@@ -158,7 +162,7 @@ it("requires a fresh window after a failed poll and never closes a busy or misma
   expect(terminal.killed).toBe(true);
 });
 
-it("does not start held tasks, unverifiable targets or arbitrary signals and ignores already live terminals", async () => {
+it("does not start held tasks, unverifiable targets or arbitrary signals and never writes held tasks", async () => {
   const f = fixture();
   for (const status of ["running", "waiting", "blocked"]) { f.state.items = [assignment(status)]; await f.step(); }
   f.state.items = [{ ...assignment(), sessionId: randomUUID() }];
@@ -167,13 +171,99 @@ it("does not start held tasks, unverifiable targets or arbitrary signals and ign
   await f.step();
   expect(f.factory.sessions).toHaveLength(0);
   f.manager.start(id);
-  f.state.items = [assignment()];
+  f.state.items = [assignment("waiting")];
   await f.step();
   f.state.items = [];
   await f.step();
   await f.step(hour);
   expect(f.factory.sessions[0].writes).toEqual([]);
   expect(f.factory.sessions[0].killed).toBe(false);
+});
+
+it("waits for busy, draft, other owner, unknown and mismatched live sessions; delivers once without adopting the console", async () => {
+  const f = fixture();
+  const run = f.manager.start(id);
+  const session = f.factory.sessions[0];
+  const offer = f.state.items[0];
+  for (const status of ["Working", "Thinking", "???"]) {
+    f.state.status = status;
+    await f.step();
+  }
+  f.state.status = "Ready";
+  await f.manager.write(id, "personal");
+  await f.step();
+  expect(f.state.draft).toBe("personal");
+  f.state.draft = "";
+  const binding = f.control.acquire(id, run.runId!, "Other");
+  await f.step();
+  f.control.release(id, run.runId!, binding.id);
+  f.state.screenId = randomUUID();
+  await f.step();
+  expect(session.writes).toEqual(["personal"]);
+  f.state.screenId = sessionId;
+  await Promise.all([f.step(), f.step()]);
+  await f.step();
+  f.restart();
+  await f.step();
+  expect(session.writes).toEqual(["personal", "\x1b[200~" + offer.signal + "\x1b[201~", "\r"]);
+  expect(JSON.parse(fs.readFileSync(path.join(f.dataDir, "ytasks-work.json"), "utf8"))).toEqual({
+    leases: [], consumed: [offer.deliveryId]
+  });
+  expect(f.control.get(id).binding).toBeUndefined();
+  f.state.items = [];
+  await f.step();
+  await f.step(2 * hour);
+  expect(f.manager.list()[0].runId).toBe(run.runId);
+  expect(session.killed).toBe(false);
+  expect(f.factory.sessions).toHaveLength(1);
+});
+
+it.each(["cancel", "different offer", "manual", "restart", "busy", "lost assignment"])("does not consume an offer if %s happens before paste", async mode => {
+  const f = fixture();
+  f.manager.start(id);
+  const offer = f.state.items[0];
+  let calls = 0;
+  f.state.duringRead = () => {
+    if (++calls !== 2) return;
+    if (mode === "cancel") f.state.items = [];
+    if (mode === "different offer") f.state.items = [assignment()];
+    if (mode === "manual") void f.manager.write(id, "typing");
+    if (mode === "restart") f.manager.restart(id);
+    if (mode === "busy") f.state.status = "Working";
+    if (mode === "lost assignment") f.state.offline = true;
+  };
+  await f.step();
+  expect(f.factory.sessions.flatMap(s => s.writes)).toEqual(mode === "manual" ? ["typing"] : []);
+  f.state.items = [offer];
+  f.state.status = "Ready";
+  f.state.offline = false;
+  f.state.draft = "";
+  f.restart();
+  await f.step();
+  expect(f.factory.sessions.at(-1)?.writes.slice(-2)).toEqual(["\x1b[200~" + offer.signal + "\x1b[201~", "\r"]);
+});
+
+it("does not send Enter after offer withdrawal, or retry after restart even if the draft disappears", async () => {
+  const f = fixture();
+  f.manager.start(id);
+  const offer = f.state.items[0];
+  let calls = 0;
+  f.state.duringRead = () => { if (++calls === 3) f.state.items = []; };
+  await f.step();
+  f.state.items = [offer];
+  f.state.draft = "";
+  f.restart();
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual(["\x1b[200~" + offer.signal + "\x1b[201~"]);
+});
+
+it("preserves historical consumed IDs even without a lease and even if the agent is free", async () => {
+  const f = fixture();
+  f.manager.start(id);
+  fs.writeFileSync(path.join(f.dataDir, "ytasks-work.json"), JSON.stringify({ leases: [], consumed: [f.state.items[0].deliveryId] }));
+  f.restart();
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual([]);
 });
 
 it("only resolves unambiguous current YCodex names and the actual resume target", () => {

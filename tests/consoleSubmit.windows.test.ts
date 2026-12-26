@@ -11,6 +11,7 @@ import { LogStore } from "../src/server/logStore.js";
 import { loadSettings } from "../src/server/settings.js";
 import { createApp } from "../src/server/api.js";
 import { codexComposer } from "../src/server/consoleInput.js";
+import { taskSignal, YTasksWork } from "../src/server/ytasksWork.js";
 
 async function until(check: () => boolean | Promise<boolean>, timeout = 20000) {
   const deadline = Date.now() + timeout;
@@ -22,8 +23,14 @@ it.runIf(process.platform === "win32" && process.env.YCONHOST_TEST_REAL_CODEX ==
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "yconhost-submit-"));
   const home = path.join(root, "profile"); fs.mkdirSync(home);
   const audit: any = { at: new Date().toISOString(), cases: [] };
+  let offers: object[] = [];
   let slow = false;
   const mock = http.createServer(async (req, res) => {
+    if (req.url === "/internal/yconsole/work") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ observedAt: new Date().toISOString(), items: offers }));
+      return;
+    }
     for await (const _chunk of req) { /* Consume the local request, never forward it. */ }
     if (slow) await new Promise(resolve => setTimeout(resolve, 2500));
     if (res.destroyed) return;
@@ -152,6 +159,47 @@ it.runIf(process.platform === "win32" && process.env.YCONHOST_TEST_REAL_CODEX ==
       expect(messages().filter(m => m === human)).toHaveLength(1);
       audit.cases.push({ name: "actual llm_entry_mcp client interoperability", ...result, nativeCount: 1, humanConfirmation: true, missingBooleanRefused: true });
     }
+    // Resume only the isolated fixture, exactly as an already-open codexes
+    // slot. The /work response and inference endpoint both live on loopback.
+    await until(async () => (await composer()).status === "ready");
+    const sessionId = (await composer()).sessionId!;
+    expect(sessionId).toBeTruthy();
+    manager.stop(slot.id);
+    slotId = undefined;
+    const command = `set "CODEX_HOME=${home}"&& set "YCODEX_HOME=${home}"&& set "PATH=${path.dirname(executable)};%PATH%"&& codex.exe --no-daemon resume ${sessionId} --disable memories`;
+    const live = manager.registerConsole({ name: "live-test", project: settings.codexContexts.projectName,
+      sourceKey: sessionId, sourceValues: { session_id: sessionId }, shell: "cmd.exe", cwd: root,
+      command, args: ["/d", "/c", command], start: true });
+    slotId = live.id;
+    const current = async () => codexComposer(await manager.terminalScreen(live.id));
+    await until(async () => { const s = await current(); return s.sessionId === sessionId && s.status === "ready"; });
+    const runId = live.runId;
+    const tokenFile = path.join(root, "fixture.token");
+    fs.writeFileSync(tokenFile, "test");
+    const config = { url: `http://127.0.0.1:${mockPort}`, tokenFile };
+    const deliveryId = crypto.randomUUID();
+    const signal = taskSignal(deliveryId);
+    offers = [{ consoleId: live.id, taskId: 1, deliveryId, sessionId, status: "queued", signal }];
+    let work = new YTasksWork(manager, app.locals.control, config);
+    try {
+      await manager.write(live.id, "manual draft");
+      await until(async () => (await current()).draft === "manual draft");
+      await work.poll();
+      expect((await current()).draft).toBe("manual draft");
+      await manager.write(live.id, "\x15");
+      await until(async () => (await current()).empty);
+      await work.poll();
+      await until(() => messages().includes(signal));
+      work.dispose();
+      work = new YTasksWork(manager, app.locals.control, config);
+      await work.poll();
+      await until(async () => (await current()).status === "ready");
+      await work.poll();
+      expect(messages().filter(m => m === signal)).toHaveLength(1);
+      expect(app.locals.control.get(live.id).binding).toBeUndefined();
+      expect(manager.list().find(row => row.id === live.id)?.runId).toBe(runId);
+      audit.cases.push({ name: "YTasks existing live draft to free, restart", nativeCount: 1 });
+    } finally { work.dispose(); }
     audit.ok = true;
   } finally {
     if (slotId) audit.finalScreen = await codexComposer(await manager.terminalScreen(slotId));
