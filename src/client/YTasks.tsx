@@ -7,7 +7,7 @@ type Store = ReturnType<typeof useDialogStore>;
 type Payload = Record<string, unknown>;
 const boardGroups = [["ordinary", "Codexes"], ["lite", "Symcode Lite"]] as const;
 const statuses: Record<string, string> = { queued: "\u25f7", running: "\u25d4", waiting: "?", review: "\u25c7", done: "\u2713", cancelled: "\u00d7", blocked: "!" };
-const occupancyLabels: Record<TaskOccupancy, string> = { sleeping: "Спит", free: "Свободен", busy: "Занят", unknown: "Занятость неизвестна" };
+const occupancyLabels: Record<TaskOccupancy, string> = { sleeping: "Спит", free: "Свободен", busy: "Занят", draft: "Draft", unknown: "Занятость неизвестна" };
 const actionNames: Record<string, string> = { claim: "Взять задачу", progress: "Обновить прогресс", message: "Сообщение", question: "Задать вопрос", answer: "Ответить", correct: "Уточнить задачу", submit: "Сдать результат", accept: "Принять", return: "Вернуть на доработку", cancel: "Отменить задачу" };
 const textActions = new Set(["message", "question", "answer", "correct", "submit", "return", "cancel"]);
 

@@ -337,6 +337,13 @@ h2 {
   gap: 2px;
 }
 
+.console-draft {
+  width: 18px;
+  line-height: 1;
+  text-align: center;
+  font-weight: bold;
+}
+
 .console-busy {
   width: 12px;
   height: 12px;

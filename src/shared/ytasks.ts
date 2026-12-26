@@ -13,7 +13,7 @@ export type TaskDetail = { task: TaskRow; messages: TaskMessage[]; events: TaskE
 export type TaskHistory = { events: TaskEvent[]; calls: { callId: string; method: string; requestId: string; createdAt: string }[]; total: number; limit: number; offset: number };
 export type TaskBoard = { tasks: TaskRow[]; total: number; limit: number; offset: number; actors: TaskActor[]; projects: string[]; statuses: { id: string; label: string }[]; allowedActions: string[] };
 export type TaskInbox = { items: { id: number; taskId: number; kind: string; text: string; createdAt: string; readAt: string | null }[]; total: number; limit: number; offset: number };
-export type TaskOccupancy = "sleeping" | "free" | "busy" | "unknown";
+export type TaskOccupancy = "sleeping" | "free" | "busy" | "draft" | "unknown";
 export type TaskDeliveryState = {
   consoleId: string; occupancy: TaskOccupancy; sessionId: string | null; generation: string | null;
   observedAt: string; canAccept: boolean; canWake: boolean; reason?: string; turnId?: string; correlation?: string;

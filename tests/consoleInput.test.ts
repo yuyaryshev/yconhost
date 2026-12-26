@@ -14,10 +14,63 @@ it("distinguishes an empty dim suggestion, a real draft, multiline draft and a m
   expect((await codexComposer({ ...screen(), output: "\x1bc\x1b[?2004h\u203a 1. Trust this folder\x1b[17;2H" })).ready).toBe(false);
 });
 
-it.each([true, false])("refuses a foreign draft without writing or clearing it (wait=%s)", async waitForUserConfirmation => {
+it.each([true, false])("refuses an unidentified draft without writing or clearing it (wait=%s)", async waitForUserConfirmation => {
   const writes: string[] = [];
   const result = await writeConsoleText({ data: "new task", waitForUserConfirmation, codex: true, read: async () => screen("foreign draft"), write: async data => { writes.push(data); } });
   expect(result).toMatchObject({ status: "error", writeAcknowledged: false, submitKeySent: false });
+  expect(writes).toEqual([]);
+});
+
+function draftFixture(initial = "personal draft") {
+  const writes: string[] = [];
+  const state = { draft: initial, sessionId: crypto.randomUUID(), history: "" };
+  return { writes, state, operation: {
+    codex: true, data: "unrelated task", waitForUserConfirmation: false, timeoutMs: 120,
+    read: async () => ({ cols: 120, rows: 20, output: "\x1bc\x1b[?2004h" + state.history +
+      "\x1b[17;1H\u203a " + state.draft + "\x1b[19;1HGPT \u00b7 " + state.sessionId +
+      " \u00b7 Ready\x1b[17;" + (3 + state.draft.length) + "H" }),
+    write: async (data: string) => {
+      writes.push(data);
+      if (data === "\x15") state.draft = "";
+      if (data === "\x19") state.draft = initial;
+      if (data.startsWith("\x1b[200~")) state.draft = data.slice(6, -6);
+      if (data === "\r") { state.history = "\u203a " + state.draft; state.draft = ""; }
+    }
+  }};
+}
+
+it("parks the local draft only for explicit submit, restores without Enter and does not expose it", async () => {
+  const { operation, state, writes } = draftFixture();
+  for (const opts of [{ waitForUserConfirmation: true }, { automaticSessionId: state.sessionId }]) {
+    expect((await writeConsoleText({ ...operation, ...opts })).status).toBe("error");
+  }
+  expect(writes).toEqual([]);
+  const result = await writeConsoleText(operation);
+  expect(result).toMatchObject({ status: "submitted", draftRestored: true, submitKeySent: true });
+  expect(JSON.stringify(result)).not.toContain("personal draft");
+  expect(state.history).toBe("\u203a unrelated task");
+  expect(state.draft).toBe("personal draft");
+  expect(writes).toEqual(["\x05", "\x15", "\x1b[200~unrelated task\x1b[201~", "\r", "\x19"]);
+});
+
+it.each(["other input", "session changed", "lost ack"])("does not overwrite new input or retry after %s", async situation => {
+  const { operation, state, writes } = draftFixture();
+  const result = await writeConsoleText({ ...operation, write: async data => {
+    await operation.write(data);
+    if (data !== "\r") return;
+    if (situation === "other input") state.draft = "native typing";
+    if (situation === "session changed") state.sessionId = crypto.randomUUID();
+    if (situation === "lost ack") throw Error("disconnected");
+  } });
+  expect(result.draftRestored).toBe(situation === "lost ack");
+  if (situation === "other input") expect(state.draft).toBe("native typing");
+  if (situation === "lost ack") expect(result.status).toBe("unconfirmed");
+  expect(writes.filter(w => w === "\r")).toHaveLength(1);
+});
+
+it("does not cut a collapsed draft whose content is not visible", async () => {
+  const { operation, writes } = draftFixture("[Pasted Content 1305 chars]");
+  expect((await writeConsoleText(operation)).status).toBe("error");
   expect(writes).toEqual([]);
 });
 

@@ -7,7 +7,7 @@ import JSON5 from "json5";
 import { compactCardHash, extractCardsFromText, mergeCards } from "./cardExtractor.js";
 import { resolveConsoleBackground } from "../shared/colors.js";
 import { matchesTag, normalizeTags } from "../shared/consoleTags.js";
-import { writeConsoleText, type ConsoleWriteResult } from "./consoleInput.js";
+import { codexComposer, writeConsoleText, type ConsoleWriteResult } from "./consoleInput.js";
 import type { FolderInfo, FolderItem, FolderCapabilities } from "./folderTypes.js";
 import type { LogStore } from "./logStore.js";
 import type { ConsoleStore } from "./consoleStore.js";
@@ -18,6 +18,10 @@ import type { AppSettings, BatchWinConfig, ConsoleCreateRequest, ConsoleRecord, 
 
 type OutputListener = (consoleId: string, chunk: string, position?: OutputPosition) => void;
 const { Terminal } = xtermHeadless as typeof import("@xterm/headless");
+
+function hasCodexCommand(record: ConsoleRecord) {
+  return /\by?codex(?:\.exe|\.cmd)?(?:[\s"']|$)/i.test([record.command, record.shell, ...record.args].join(" "));
+}
 
 interface ManagedConsole {
   activeLaunch?: string;
@@ -667,7 +671,7 @@ export class ConsoleManager {
     };
     try {
       return await writeConsoleText({ data, waitForUserConfirmation, runId, automaticSessionId: automation?.sessionId,
-        codex: !item.record.runtimeAgent && /\b(?:ycodex|codex)(?:\.exe|\.cmd)?(?:[\s"']|$)/i.test([item.record.command, item.record.shell, ...item.record.args].join(" ")),
+        codex: !item.record.runtimeAgent && hasCodexCommand(item.record),
         read: async () => { assertCurrent(); const screen = await this.terminalScreen(id); assertCurrent(); return screen; },
         write: async text => { assertCurrent(); await session.write(text); assertCurrent(); item.record.lastInputAt = session.lastInputAt ?? new Date().toISOString(); item.record.updatedAt = item.record.lastInputAt; this.persist(); }
       });
@@ -685,6 +689,13 @@ export class ConsoleManager {
     const normalizedCommand = command.trimEnd();
     if (!normalizedCommand) {
       throw new Error("command is required");
+    }
+    // Shell markers would be submitted as part of the user's agent draft.
+    if (item.session.snapshot && hasCodexCommand(item.record)) {
+      const session = item.session;
+      const screen = await codexComposer(await item.session.snapshot());
+      if (screen.ready) throw new Error("Codex composer detected. Use write_console for messages, not shell commands.");
+      if (this.inputOperations.has(id) || item.session !== session || this.consoles.get(id) !== item) throw new Error("Console changed or input in progress");
     }
     if (!options.wait) {
       await item.session.write(`${normalizedCommand}${lineEnding(item.record.shell)}`);

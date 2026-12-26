@@ -37,6 +37,7 @@ it.runIf(process.platform === "win32" && process.env.YCONHOST_TEST_REAL_CODEX ==
   await new Promise<void>(resolve => mock.listen(0, "127.0.0.1", resolve));
   const mockPort = (mock.address() as any).port;
   fs.writeFileSync(path.join(home, "config.toml"), `model = "fixture"\nmodel_provider = "local"\n[model_providers.local]\nname = "Local fixture"\nbase_url = "http://127.0.0.1:${mockPort}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n[projects.${JSON.stringify(root)}]\ntrust_level = "trusted"\n`);
+  fs.appendFileSync(path.join(home, "config.toml"), '[tui]\nstatus_line = ["model", "thread-id", "run-state"]\n');
   const settings = { ...loadSettings(path.join(root, "absent")), dataDir: path.join(root, "state") };
   settings.terminal = { ...settings.terminal, host: "standard", cols: 160, rows: 45 };
   const broker = new TerminalHost(settings); await broker.listen();
@@ -80,12 +81,33 @@ it.runIf(process.platform === "win32" && process.env.YCONHOST_TEST_REAL_CODEX ==
     const draft = `HUMAN-${crypto.randomUUID()}\nConfirm manually`;
     const prepared = await write(draft, true); expect(prepared.status).toBe("draft");
     await new Promise(resolve => setTimeout(resolve, 500)); expect(messages()).not.toContain(draft);
-    const refused = await write("MUST NOT APPEND", false); expect(refused.status).toBe("error");
+    const refused = await write("MUST NOT APPEND", true); expect(refused.status).toBe("error");
     expect((await composer()).draft).not.toContain("MUST NOT APPEND");
+    const separate = "SEPARATE-" + crypto.randomUUID();
+    const sentAroundDraft = await write(separate, false);
+    expect(sentAroundDraft).toMatchObject({ status: "submitted", draftRestored: true });
+    expect((await composer()).draft).toEqual(draft);
+    await until(() => messages().includes(separate));
+    expect(messages()).not.toContain(draft);
+    expect(messages().filter(m => m === separate)).toHaveLength(1);
     await manager.write(slot.id, "\r"); // Simulates the human's single Enter, not a client auto-submit.
     await until(() => messages().includes(draft));
     audit.cases.push({ name: "human confirmation and foreign draft refusal", ...prepared, refused: refused.status, nativeCount: messages().filter(m => m === draft).length });
     await until(async () => { const s = await composer(); return s.empty && !/Working \(/.test(s.history); });
+
+    const single = "Набранный текст " + crypto.randomUUID();
+    await manager.write(slot.id, single);
+    await until(async () => (await composer()).draft === single);
+    const independent = "Independent " + crypto.randomUUID() + "\nSecond line";
+    const throughMcp = await api("/mcp", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "write_console", arguments: { id: slot.id, data: independent, waitForUserConfirmation: false } } });
+    expect(JSON.parse(throughMcp.result.content[0].text)).toMatchObject({ status: "submitted", draftRestored: true });
+    await until(() => messages().includes(independent));
+    expect((await composer()).draft).toEqual(single);
+    expect(messages()).not.toContain(single);
+    await manager.write(slot.id, "\r");
+    await until(() => messages().includes(single));
+    for (const text of [independent, single]) expect(messages().filter(m => m === text)).toHaveLength(1);
+    await until(async () => { const s = await composer(); return s.empty && s.status === "ready"; });
 
     slow = true;
     const busyFirst = `SLOW-${crypto.randomUUID()}`;

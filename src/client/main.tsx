@@ -957,7 +957,7 @@ function ConsoleRow({
   onEditTags: () => void;
 }) {
   const showErrorBadge = item.status !== "idle" && item.status !== "exited" && item.unseenErrorCount > 0;
-  const busy = React.useContext(Occupancy)[item.id] === "busy";
+  const occupancy = React.useContext(Occupancy)[item.id];
   const isDefault = item.project === "Default";
   const canClose = !item.readonly && (isDefault || (item.status !== "idle" && item.status !== "exited"));
   const labelColor = item.backgroundColor?.[theme] ?? item.background;
@@ -968,7 +968,8 @@ function ConsoleRow({
       {item.tags?.length ? <span className="console-row-tags" title={item.tags.join(", ")}>{item.tags.map(tag => `#${tag}`).join(" ")}</span> : null}
       {showErrorBadge ? <span className="badge">{item.unseenErrorCount}</span> : null}
       <div className="console-row-actions">
-        {busy && canClose ? <span className="console-busy" role="img" aria-label="Агент занят" title="Агент занят" /> : null}
+        {occupancy === "busy" && canClose ? <span className="console-busy" role="img" aria-label="Агент занят" title="Агент занят" /> : null}
+        {occupancy === "draft" && canClose ? <span className="console-draft" role="img" aria-label="Draft" title="Draft">...</span> : null}
         {canClose ? (
           <button
             className="row-close-button"

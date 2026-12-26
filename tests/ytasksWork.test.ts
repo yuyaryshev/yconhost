@@ -201,12 +201,14 @@ it("observes the wrapped status line and drafts in the sidebar and wait API with
     expect((await api.get(url)).body.occupancy).toBe("sleeping");
     f.manager.start(id);
     const before = f.manager.list()[0].lastAccessedAt;
-    for (const [status, draft, expected] of [["Ready", "", "free"], ["Ready", "manual", "busy"], ["Working", "", "busy"], ["Thinking", "", "busy"], ["???", "", "unknown"]]) {
+    for (const [status, draft, expected] of [["Ready", "", "free"], ["Ready", "manual", "draft"], ["Working", "manual", "draft"], ["Working", "", "busy"], ["Thinking", "", "busy"], ["???", "", "unknown"]]) {
       Object.assign(f.state, { status, draft });
       expect((await api.get(url)).body.occupancy).toBe(expected);
       expect((await api.get("/api/ytasks/occupancy")).body.example).toBe(expected);
     }
     expect(f.manager.list()[0].lastAccessedAt).toBe(before);
+    Object.assign(f.state, { status: "Ready", draft: "personal draft" });
+    for (const wait of [false, true]) await expect(f.manager.runCommand(id, "echo test", { wait })).rejects.toThrow("write_console");
     expect(f.factory.sessions[0].writes).toEqual([]);
   } finally { app.locals.control.dispose(); app.locals.folders.dispose(); }
 });
