@@ -1,4 +1,4 @@
-import http from "node:http";
+import { bindHttp } from "./httpListener.js";
 import { createApp, attachWebSocket } from "./api.js";
 import { ConsoleManager } from "./consoleManager.js";
 import { ConsoleStore } from "./consoleStore.js";
@@ -14,6 +14,13 @@ import { YTasksWork } from "./ytasksWork.js";
 
 async function main(): Promise<void> {
   const settings = loadSettings();
+  const stopBeforeReady = (message: unknown) => { if (message === "shutdown") process.exit(0); };
+  process.on("message", stopBeforeReady);
+  const server = await bindHttp(settings.host, settings.port, process.env.pm_id !== undefined && process.env.YCONHOST_TERMINAL_MODE === "broker");
+  const starting = (_: unknown, res: import("node:http").ServerResponse) => {
+    res.writeHead(503, { "Retry-After": "1" }).end();
+  };
+  server.on("request", starting);
   const factory = process.env.YCONHOST_TERMINAL_MODE === "direct" ? new PtyTerminalFactory() : new RuntimeClient(settings.dataDir);
   const manager = new ConsoleManager(settings, new LogStore(settings), factory, new ConsoleStore(settings), new ProjectStore(settings));
   await manager.initializeRuntime();
@@ -25,7 +32,8 @@ async function main(): Promise<void> {
   const tasks = configuredProxy();
   const work = tasks && process.env.YCONHOST_YTASKS_WORK === "1" && factory instanceof RuntimeClient
     ? new YTasksWork(manager, app.locals.control, tasks) : undefined;
-  const server = http.createServer(app);
+  server.off("request", starting);
+  server.on("request", app);
   const wss = attachWebSocket(server, manager, folders);
 
   let shuttingDown = false;
@@ -44,16 +52,11 @@ async function main(): Promise<void> {
   }
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+  process.off("message", stopBeforeReady);
   process.on("message", (message) => { if (message === "shutdown") shutdown(); });
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(settings.port, settings.host, () => {
-      work?.start();
-      console.log(`yconhost listening on http://${settings.host}:${settings.port}`);
-      resolve();
-    });
-  });
+  work?.start();
+  console.log(`yconhost listening on http://${settings.host}:${settings.port}`);
 }
 
 void main().catch((error) => {
