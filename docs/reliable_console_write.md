@@ -1,7 +1,8 @@
 # Reliable Console Text Input
 
 Owner request: 2026-12-11. This is input confirmation, unrelated to
-approval/sandbox policy. Production deployment needs separate permission.
+approval/sandbox policy. For assigning work, prefer YTasks. The published
+MCP hint is **Для задач агентам лучше ytasks!**
 
 ## Shared API With llm_entry_mcp
 
@@ -13,11 +14,13 @@ llm_entry's `yconsole_write` should forward them in ONE upstream call.
 - Required boolean, no default. Omitted/null/string/number is an error BEFORE
   any console write. The earlier optional/raw-compatibility proposal was
   explicitly withdrawn by the owner on 2026-12-11. No raw fallback exists.
-- `true`: paste plain text and observe it in the Codex/YCodex composer. Leave
+- `true`: refuse an existing draft. Otherwise paste plain text and observe it in the Codex/YCodex composer. Leave
   it as a human-confirmed draft, without Enter. A later human Enter is manual.
 - `false`: one server operation pastes multiline text, observes the draft,
   waits out the paste-burst window, rechecks it, sends ONE Enter, then observes
-  the TUI outcome. Clients must NOT send a second confirming Enter.
+  the TUI outcome. Clients must NOT send a second confirming Enter. When a
+  supported draft already exists, temporarily park it and restore it without
+  a second Enter. See below for the verification limits.
 
 Before forwarding explicit true/false, llm_entry must check upstream
 `tools/list`: `write_console.inputSchema.properties.waitForUserConfirmation`
@@ -62,7 +65,26 @@ This is NOT a fallback from the required-boolean text operation and claims
 only terminal-write ACK. Browser fallback and raw diagnostic callers were
 updated to use that separate route; write_console exposes no raw mode.
 
-Existing drafts are never cleared, appended to, or submitted by a new call.
+## Existing drafts (26 December 2026)
+
+For an explicit `false` write, require a stable Codex composer, status line
+with native session UUID, and verifiable line boundaries. Ctrl+A/E check
+logical line ends before any cut. Ctrl+U parks text in the editor. Wait
+for an empty same-session composer, perform the ordinary observed submission,
+then restore only into an empty composer in that same run and session.
+Use Ctrl+Y for one line or one bracketed paste for plain multiline drafts.
+No OS clipboard, logging of draft content or extra Enter. This uses the
+editor's kill buffer and does not restore its previous contents or cursor.
+
+The optional boolean `draftRestored` describes restoration separately from
+submission. False means inspect the console manually, **not** retry delivery.
+A changed session, concurrent native input or lost connection can prevent
+restoration. No automatic replay. Ambiguous drafts (including collapsed
+pastes, images, empty lines, unverifiable wraps, or multiline drafts over
+900 characters) are refused. Navigation during preflight may move the cursor.
+Automatic YTasks delivery still requires empty Ready; it never borrows a draft.
+Shell-command methods reject a recognized Codex composer, including drafts.
+
 Explicit operations on one console cannot overlap; raw HTTP/WebSocket/MCP
 input and run_console_command refuse during this short operation. No hidden
 retry queue or durable dispatcher is added. A changed/stopped console aborts
@@ -85,7 +107,8 @@ An ephemeral HTTP port and separate terminal host are closed after each run.
 
 The test verifies native user records exactly once (original user_message or
 paginated YCodex item_completed/UserMessage), multiline auto-submit, human
-confirmation, foreign-draft refusal, busy/delayed input through MCP and large
+confirmation, refusal to replace a draft in confirmation mode, restoration
+of single and multiline drafts, busy/delayed input through MCP and large
 Unicode pastes. Audit: `data/console-submit-verification/native-smoke.json`.
 
 Run: `YCONHOST_TEST_REAL_CODEX=1 pnpm exec vitest run tests/consoleSubmit.windows.test.ts`
@@ -158,3 +181,17 @@ contains before/after inventories, manifest/result.json, shell smoke.json and
 text-smoke.json. Rollback restores only its old HTTP/UI files, NEVER saved
 console state or the running broker. LLM Entry received DEPLOY_DONE in its
 existing CR; its own worker/gateway rollout remains with that project's owner.
+
+## Draft rollout, 26 December 2026
+
+YConsole b35affb: 307 tests passed, 3 skipped. Real isolated YCodex
+e783d55 also passed the opt-in HTTP/MCP test. Playwright verified that
+Draft shows three dots and no spinner. LLM Entry reported 1.18.2 / 523eab3
+published and verified the hint in native tools/list and both Fluent views.
+
+Production UI deployed. At staging time the unmanaged HTTP PID 23888 still
+owned 4011 and advertised the old tools; the updated PM2 process PID 38548
+was waiting for the listener. All 11 active PID/runId pairs and terminal-host
+7096 remained unchanged. After handover verify listener ownership, health,
+PID/runId pairs and tools/list before reporting the server rollout complete.
+Backup: `data/deploy-backups/draft-b35affb`.
