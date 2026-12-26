@@ -17,7 +17,7 @@ function historyName(event: TaskEvent) {
   const reason = event.data.reason;
   return reason === "ClearWait" ? "Ожидание снято" : blockNames[String(reason)] ?? "Ожидание";
 }
-const textActions = new Set(["submit", "return", "cancel", "Question", "progress"]);
+const textActions = new Set(["submit", "cancel", "Question", "progress"]);
 
 async function invoke<T>(verb: "read" | "act" | "blocked-by", body: Payload, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/ytasks/${verb}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
@@ -177,6 +177,8 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
   const [version, setVersion] = useState(0); const [updated, setUpdated] = useState<TaskDetail>();
   const [mode, setMode] = useState(""); const [text, setText] = useState("");
   const [draft, setDraft] = useState("");
+  const [returnAt, setReturnAt] = useState<"top" | "bottom">();
+  const [comment, setComment] = useState("");
   const messages = useRef<HTMLOListElement>(null);
   const [done, setDone] = useState(""); const [total, setTotal] = useState("");
   const [history, setHistory] = useState(false); const [historyOffset, setHistoryOffset] = useState(0);
@@ -187,13 +189,17 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
   const task = detail?.task;
   const enabled = task?.type === "ordinary" && !read.error;
   const chat = enabled && task.allowedActions.includes("message");
-  const allowed = enabled ? task.allowedActions.filter(value => Object.hasOwn(actionNames, value)) : [];
+  const review = enabled && task.status === "review";
+  const allowed = enabled && !review ? task.allowedActions.filter(value => Object.hasOwn(actionNames, value)) : [];
   const reasons = enabled ? task.allowedBlockReasons ?? [] : [];
   const blocks = reasons.filter(value => Object.hasOwn(blockNames, value));
   const selected = [...allowed, ...blocks].includes(mode) ? mode : "";
   const wait = task?.blockedBy;
   const last = detail?.messages.at(-1);
   const pendingQuestion = wait?.reason === "Question" && last?.text === wait.text;
+  useEffect(() => {
+    if (task && task.status !== "review") { setReturnAt(undefined); setComment(""); }
+  }, [task?.status]);
   useEffect(() => {
     if (open && messages.current) messages.current.scrollTop = messages.current.scrollHeight;
   }, [open, last?.id]);
@@ -205,6 +211,9 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     if (name === "message") {
       if (!chat || !draft.trim()) return;
       fields.text = draft.trim();
+    } else if (name === "return") {
+      if (!comment.trim()) return;
+      fields.text = comment.trim();
     } else if (name === "AnotherTask") fields.dependsOn = Number(text);
     else if (name === "Time") fields.until = new Date(text).toISOString();
     else if (textActions.has(name)) {
@@ -219,10 +228,26 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     if (name === "message") setDraft("");
     else { setText(""); setMode(""); setDone(""); setTotal(""); }
   }
+  function reviewActions(position: "top" | "bottom") {
+    if (!review) return null;
+    const accept = task.allowedActions.includes("accept");
+    const sendBack = task.allowedActions.includes("return");
+    if (!accept && !sendBack) return null;
+    if (sendBack && returnAt === position) return <form className="ytasks-review" onSubmit={event => { event.preventDefault(); void submit("return"); }}>
+      <textarea autoFocus required aria-label="Что доработать" placeholder="Что нужно доработать?" rows={2} readOnly={action.busy} value={comment} onChange={event => setComment(event.target.value)} />
+      <button type="submit" className="secondary-button ytasks-return" disabled={action.busy || !comment.trim()}>Вернуть на доработку</button>
+      <button type="button" className="secondary-button" disabled={action.busy} onClick={() => setReturnAt(undefined)}>Назад</button>
+    </form>;
+    return <div className="ytasks-review">
+      {accept ? <button type="button" className="secondary-button ytasks-accept" disabled={action.busy} onClick={() => void submit("accept")}>Принять</button> : null}
+      {sendBack ? <button type="button" className="secondary-button ytasks-return" disabled={action.busy} onClick={() => { action.clearError(); setReturnAt(position); }}>Вернуть на доработку</button> : null}
+    </div>;
+  }
   return <Dialog store={dialog} className="dialog ytasks-dialog ytasks-card" backdrop={<div className="backdrop" />}>
     <div className="ytasks-title"><DialogHeading className="dialog-title"><span>#{taskId}</span>{task?.title ?? "Задача"}</DialogHeading>{task ? <Status task={task} /> : null}<DialogDismiss className="icon-button" aria-label="Закрыть задачу">&times;</DialogDismiss></div>
     {read.error ? <p role="alert" className="form-error">{read.error}</p> : !task ? <p role="status">Загрузка...</p> : null}
     {task && detail ? <>
+      {reviewActions("top")}
       <dl className="ytasks-facts"><div><dt>Проект</dt><dd>{task.project || "—"}</dd></div><div><dt>Постановщик</dt><dd>{task.reporter.name}</dd></div><div><dt>Исполнитель</dt><dd><ActorLink actor={task.assignee} onConsole={onConsole} /></dd></div></dl>
       {task.phase || link ? <div className="ytasks-lite">{task.phase ? <span>{task.phase}</span> : null}{link ? <a href={link} target="_blank" rel="noopener noreferrer">Открыть в Symcode Lite</a> : null}</div> : null}
       <section className="ytasks-section"><h3>Описание</h3><p>{task.description || "—"}</p></section>
@@ -249,7 +274,8 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
         <History events={events.data?.events ?? [...detail.events].reverse()} />
         {events.data && events.data.total > events.data.limit ? <div className="ytasks-footer"><button disabled={!historyOffset} onClick={() => setHistoryOffset(Math.max(0, historyOffset - 30))}>Новее</button><button disabled={historyOffset + 30 >= events.data.total} onClick={() => setHistoryOffset(historyOffset + 30)}>Старее</button></div> : null}
       </details>
-      {allowed.length || blocks.length ? <form className="ytasks-action" onSubmit={event => { event.preventDefault(); void submit(selected); }}>
+      {reviewActions("bottom")}
+      {!review && (allowed.length || blocks.length) ? <form className="ytasks-action" onSubmit={event => { event.preventDefault(); void submit(selected); }}>
         <label>Действие<select value={selected} disabled={action.busy} onChange={event => { setMode(event.target.value); setText(""); action.clearError(); }}><option value="">Выбрать</option>{allowed.map(value => <option key={value} value={value}>{actionNames[value]}</option>)}{blocks.length ? <optgroup label="Ожидание">{blocks.map(value => <option key={value} value={value}>{blockNames[value]}</option>)}</optgroup> : null}</select></label>
         {selected === "AnotherTask" ? <label>Номер задачи<input required min={1} type="number" value={text} onChange={event => setText(event.target.value)} /></label> : null}
         {selected === "Time" ? <label>Местное время<input required type="datetime-local" value={text} onChange={event => setText(event.target.value)} /></label> : null}

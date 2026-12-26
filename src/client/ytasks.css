@@ -115,6 +115,19 @@
 .ytasks-wait:empty { display: none; }
 .ytasks-wait button { margin-left: auto; }
 .ytasks-action { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
+.ytasks-review { display: flex; flex-wrap: wrap; gap: 8px; }
+.ytasks-review textarea { flex: 1 0 100%; min-width: 0; }
+.ytasks-review .ytasks-accept { --review-color: var(--success); }
+.ytasks-review .ytasks-return { --review-color: var(--danger); }
+.ytasks-review :is(.ytasks-accept, .ytasks-return) {
+  color: var(--app-bg);
+  background: var(--review-color);
+  border-color: var(--review-color);
+  font-weight: 600;
+}
+.ytasks-review button:enabled { cursor: pointer; }
+.ytasks-review button:enabled:hover { filter: brightness(1.1); }
+.ytasks-review button:disabled { opacity: 0.6; }
 .ytasks-action textarea { flex: 1 1 210px; min-width: 0; }
 .ytasks-progress-fields { display: flex; gap: 8px; }
 .ytasks-progress-fields input { width: 92px; }
