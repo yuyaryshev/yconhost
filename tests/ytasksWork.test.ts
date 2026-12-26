@@ -361,10 +361,9 @@ it("reports Claude Code occupancy to both UI and wait without sending input or t
   try {
     const api = request(app);
     const url = "/api/ytasks/consoles/example/occupancy";
-    const row = f.manager.list()[0];
-    row.command = "cd /d D:\\repo && title example && claude --resume " + sessionId;
+    f.manager.list()[0].command = "cd /d D:\\repo && title example && claude --resume " + sessionId;
     expect((await api.get(url)).body.occupancy).toBe("sleeping");
-    f.manager.start(id);
+    const row = f.manager.start(id);
     const before = row.lastAccessedAt;
     const snapshot = vi.spyOn(f.manager, "terminalScreen");
     const bar = "─".repeat(50);
@@ -377,6 +376,8 @@ it("reports Claude Code occupancy to both UI and wait without sending input or t
       expect((await api.get(url)).body.occupancy).toBe(expected);
       expect((await api.get("/api/ytasks/occupancy")).body.example).toBe(expected);
     }
+    row.command = '"C:\\Program Files\\Claude\\claude.exe"';
+    expect((await api.get(url)).body.occupancy).toBe("draft");
     row.command = "echo claude";
     expect((await api.get(url)).body.occupancy).toBe("unknown");
     expect(row.lastAccessedAt).toBe(before);
