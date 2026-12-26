@@ -8,10 +8,12 @@ type Payload = Record<string, unknown>;
 const boardGroups = [["ordinary", "Codexes"], ["lite", "Symcode Lite"]] as const;
 const statuses: Record<string, string> = { queued: "\u25f7", running: "\u25d4", waiting: "?", review: "\u25c7", done: "\u2713", cancelled: "\u00d7", blocked: "!" };
 const occupancyLabels: Record<TaskOccupancy, string> = { sleeping: "Спит", free: "Свободен", busy: "Занят", draft: "Draft", unknown: "Занятость неизвестна" };
-const actionNames: Record<string, string> = { claim: "Взять задачу", progress: "Обновить прогресс", message: "Сообщение", question: "Задать вопрос", answer: "Ответить", correct: "Уточнить задачу", submit: "Сдать результат", accept: "Принять", return: "Вернуть на доработку", cancel: "Отменить задачу" };
-const textActions = new Set(["message", "question", "answer", "correct", "submit", "return", "cancel"]);
+const actionNames: Record<string, string> = { claim: "Взять задачу", progress: "Обновить прогресс", submit: "Сдать результат", accept: "Принять", return: "Вернуть на доработку", cancel: "Отменить задачу" };
+const blockNames: Record<string, string> = { Question: "Ждать ответа", AnotherTask: "Ждать задачу", Time: "Ждать до даты" };
+const historyNames: Record<string, string> = { ...actionNames, message: "Сообщение", blocked_by: "Ожидание", create: "Создание" };
+const textActions = new Set(["submit", "return", "cancel", "Question", "progress"]);
 
-async function invoke<T>(verb: "read" | "act", body: Payload, signal?: AbortSignal): Promise<T> {
+async function invoke<T>(verb: "read" | "act" | "blocked-by", body: Payload, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/ytasks/${verb}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error?.message || (typeof value.error === "string" ? value.error : `YTasks: HTTP ${response.status}`));
@@ -44,13 +46,13 @@ function useAction() {
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   const attempt = useRef<{ payload: string; id: string } | undefined>(undefined);
-  async function send<T = TaskDetail>(payload: Payload): Promise<T | undefined> {
+  async function send<T = TaskDetail>(payload: Payload, verb: "act" | "blocked-by" = "act"): Promise<T | undefined> {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); setError("");
-    const key = JSON.stringify(payload);
+    const key = JSON.stringify([verb, payload]);
     if (attempt.current?.payload !== key) attempt.current = { payload: key, id: crypto.randomUUID() };
     try {
-      const result = await invoke<T>("act", { ...payload, requestId: attempt.current.id });
+      const result = await invoke<T>(verb, { ...payload, requestId: attempt.current.id });
       attempt.current = undefined;
       return result;
     } catch (reason) { setError((reason as Error).message); }
@@ -168,7 +170,8 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
   const open = dialog.useState("open");
   const [version, setVersion] = useState(0); const [updated, setUpdated] = useState<TaskDetail>();
   const [mode, setMode] = useState(""); const [text, setText] = useState("");
-  const [replyTo, setReply] = useState(0); const [blocking, setBlocking] = useState(true);
+  const [draft, setDraft] = useState("");
+  const messages = useRef<HTMLOListElement>(null);
   const [done, setDone] = useState(""); const [total, setTotal] = useState("");
   const [history, setHistory] = useState(false); const [historyOffset, setHistoryOffset] = useState(0);
   const read = useRead<TaskDetail>(open ? { view: "task", taskId } : null, version);
@@ -176,20 +179,39 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
   const detail = updated && (!read.data || updated.task.revision > read.data.task.revision) ? updated : read.data;
   const action = useAction();
   const task = detail?.task;
-  const allowed = task?.type === "ordinary" && !read.error ? task.allowedActions.filter(value => Object.hasOwn(actionNames, value)) : [];
-  const selected = allowed.includes(mode) ? mode : allowed.includes("message") ? "message" : "";
-  const questions = detail?.messages.filter(item => item.kind === "question" && !item.answered && item.author.id !== "owner") ?? [];
+  const enabled = task?.type === "ordinary" && !read.error;
+  const chat = enabled && task.allowedActions.includes("message");
+  const allowed = enabled ? task.allowedActions.filter(value => Object.hasOwn(actionNames, value)) : [];
+  const reasons = enabled ? task.allowedBlockReasons ?? [] : [];
+  const blocks = reasons.filter(value => Object.hasOwn(blockNames, value));
+  const selected = [...allowed, ...blocks].includes(mode) ? mode : "";
+  const wait = task?.blockedBy;
+  const last = detail?.messages.at(-1);
+  const pendingQuestion = wait?.reason === "Question" && last?.text === wait.text;
+  useEffect(() => {
+    if (open && messages.current) messages.current.scrollTop = messages.current.scrollHeight;
+  }, [open, last?.id]);
   const link = task?.type === "lite" ? safeUrl(task.url) : undefined;
-  function submit() {
-    if (!task || !selected || textActions.has(selected) && !text.trim() || selected === "answer" && !replyTo || selected === "progress" && !text.trim()) return;
-    const fields: Payload = textActions.has(selected) ? { text: text.trim() } : {};
-    if (selected === "answer") fields.replyTo = replyTo;
-    if (selected === "question") fields.blocking = blocking;
-    if (selected === "progress") fields.progress = { summary: text.trim(), ...(done !== "" && total !== "" ? { done: Number(done), total: Number(total) } : {}) };
-    void action.send({ ...fields, action: selected, taskId, expectedRevision: task.revision }).then(result => {
-      setVersion(value => value + 1);
-      if (result) { setUpdated(result); setText(""); setMode(""); setReply(0); setDone(""); setTotal(""); }
-    });
+  async function submit(name: string) {
+    if (!task || !name || action.busy) return;
+    const block = name === "ClearWait" || Object.hasOwn(blockNames, name);
+    const fields: Payload = block ? { reason: name } : { action: name };
+    if (name === "message") {
+      if (!chat || !draft.trim()) return;
+      fields.text = draft.trim();
+    } else if (name === "AnotherTask") fields.dependsOn = Number(text);
+    else if (name === "Time") fields.until = new Date(text).toISOString();
+    else if (textActions.has(name)) {
+      if (!text.trim()) return;
+      if (name === "progress") fields.progress = { summary: text.trim(), ...(done !== "" && total !== "" ? { done: Number(done), total: Number(total) } : {}) };
+      else fields.text = text.trim();
+    }
+    const result = await action.send({ ...fields, taskId, expectedRevision: task.revision }, block ? "blocked-by" : "act");
+    setVersion(value => value + 1);
+    if (!result) return;
+    setUpdated(result);
+    if (name === "message") setDraft("");
+    else { setText(""); setMode(""); setDone(""); setTotal(""); }
   }
   return <Dialog store={dialog} className="dialog ytasks-dialog ytasks-card" backdrop={<div className="backdrop" />}>
     <div className="ytasks-title"><DialogHeading className="dialog-title"><span>#{taskId}</span>{task?.title ?? "Задача"}</DialogHeading>{task ? <Status task={task} /> : null}<DialogDismiss className="icon-button" aria-label="Закрыть задачу">&times;</DialogDismiss></div>
@@ -203,19 +225,31 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
           {task.progress.steps?.length ? <ul className="ytasks-steps">{task.progress.steps.map((step, index) => <li key={index} data-done={step.done}><span aria-label={step.done ? "Выполнено" : "Не выполнено"}>{step.done ? "✓" : "○"}</span>{step.title}</li>)}</ul> : null}</> : <p>Нет отчёта</p>}
         {task.result ? <><h4>Результат</h4><p>{task.result}</p></> : null}
       </section>
-      <section className="ytasks-section"><h3>Переписка</h3>{detail.messages.length ? <ol className="ytasks-messages">{detail.messages.map(message => <li key={message.id}><div><strong>{message.author.name}</strong> <time dateTime={message.createdAt} title={fullTime(message.createdAt)}>{time(message.createdAt)}</time>{message.blocking && !message.answered ? <small>Ждёт ответа</small> : null}</div><p>{message.text}</p></li>)}</ol> : <p>Нет сообщений</p>}</section>
+      <section className="ytasks-section"><h3>Чат</h3>
+        {detail.messages.length ? <ol ref={messages} className="ytasks-messages" role="log">{detail.messages.map(message => <li key={message.id} data-own={message.author.id === "owner"} data-question={pendingQuestion && message === last}><div><strong>{message.author.name}</strong> <time dateTime={message.createdAt} title={fullTime(message.createdAt)}>{time(message.createdAt)}</time>{pendingQuestion && message === last ? <small>Ждёт ответа</small> : null}</div><p>{message.text}</p></li>)}</ol> : <p>Нет сообщений</p>}
+        {wait ? <div className="ytasks-wait">
+          {wait.reason === "Question" ? pendingQuestion ? null : <strong>Ждёт ответа: {wait.text}</strong>
+            : <strong>{wait.reason === "AnotherTask" ? "Ожидание задачи #" + wait.dependsOn : "Ожидание до " + fullTime(wait.until)}</strong>}
+          {reasons.includes("ClearWait") ? <button className="secondary-button" disabled={action.busy} onClick={() => void submit("ClearWait")}>Снять ожидание</button> : null}
+        </div> : null}
+        {chat ? <form className="ytasks-chat" onSubmit={event => { event.preventDefault(); void submit("message"); }}>
+          <textarea aria-label="Текст сообщения" placeholder="Написать сообщение..." rows={2} value={draft} readOnly={action.busy} onChange={event => setDraft(event.target.value)}
+            onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!event.repeat) void submit("message"); } }} />
+          <button className="primary-button ytasks-accent" disabled={action.busy || !draft.trim()}>Отправить</button>
+        </form> : null}
+      </section>
       <details className="ytasks-section" onToggle={event => setHistory(event.currentTarget.open)}><summary>История ({detail.events.length})</summary>
         {events.error ? <p role="alert" className="form-error">{events.error}</p> : null}
         <History events={events.data?.events ?? [...detail.events].reverse()} />
         {events.data && events.data.total > events.data.limit ? <div className="ytasks-footer"><button disabled={!historyOffset} onClick={() => setHistoryOffset(Math.max(0, historyOffset - 30))}>Новее</button><button disabled={historyOffset + 30 >= events.data.total} onClick={() => setHistoryOffset(historyOffset + 30)}>Старее</button></div> : null}
       </details>
-      {allowed.length ? <form className="ytasks-action" onSubmit={event => { event.preventDefault(); submit(); }}>
-        <label>Действие<select value={selected} onChange={event => { setMode(event.target.value); action.clearError(); }}><option value="" disabled>Выбрать</option>{allowed.map(value => <option key={value} value={value}>{actionNames[value]}</option>)}</select></label>
-        {selected === "answer" ? <label>Вопрос<select required value={replyTo} onChange={event => setReply(Number(event.target.value))}><option value={0}>Выбрать вопрос</option>{questions.map(question => <option value={question.id} key={question.id}>{question.text}</option>)}</select></label> : null}
-        {selected === "question" ? <label className="checkbox-label"><input type="checkbox" checked={blocking} onChange={event => setBlocking(event.target.checked)} />Блокирует работу</label> : null}
+      {allowed.length || blocks.length ? <form className="ytasks-action" onSubmit={event => { event.preventDefault(); void submit(selected); }}>
+        <label>Действие<select value={selected} disabled={action.busy} onChange={event => { setMode(event.target.value); setText(""); action.clearError(); }}><option value="">Выбрать</option>{allowed.map(value => <option key={value} value={value}>{actionNames[value]}</option>)}{blocks.length ? <optgroup label="Ожидание">{blocks.map(value => <option key={value} value={value}>{blockNames[value]}</option>)}</optgroup> : null}</select></label>
+        {selected === "AnotherTask" ? <label>Номер задачи<input required min={1} type="number" value={text} onChange={event => setText(event.target.value)} /></label> : null}
+        {selected === "Time" ? <label>Местное время<input required type="datetime-local" value={text} onChange={event => setText(event.target.value)} /></label> : null}
         {selected === "progress" ? <div className="ytasks-progress-fields"><label>Сделано<input type="number" min={0} step={1} value={done} required={total !== ""} onChange={event => setDone(event.target.value)} /></label><label>Всего<input type="number" min={done === "" ? 1 : Math.max(1, Number(done))} step={1} value={total} required={done !== ""} onChange={event => setTotal(event.target.value)} /></label></div> : null}
-        {textActions.has(selected) || selected === "progress" ? <textarea aria-label={selected === "progress" ? "Отчёт о прогрессе" : "Текст сообщения"} placeholder={selected === "progress" ? "Отчёт о прогрессе" : "Написать сообщение..."} required rows={2} value={text} onChange={event => setText(event.target.value)} /> : null}
-        <button className="primary-button ytasks-accent" disabled={!selected || action.busy}>{selected === "message" ? "Отправить" : actionNames[selected] || "Применить"}</button>
+        {textActions.has(selected) ? <textarea aria-label={selected === "Question" ? "Вопрос" : actionNames[selected]} placeholder={selected === "Question" ? "Ваш вопрос" : actionNames[selected]} required rows={2} value={text} onChange={event => setText(event.target.value)} /> : null}
+        {selected ? <button className="primary-button ytasks-accent" disabled={action.busy}>{actionNames[selected] || blockNames[selected]}</button> : null}
       </form> : null}
       {action.error ? <p role="alert" className="form-error">{action.error}</p> : null}
     </> : null}
@@ -224,5 +258,5 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
 }
 
 function History({ events }: { events: TaskEvent[] }) {
-  return events.length ? <ol className="ytasks-history">{events.map(event => <li key={event.id}><time dateTime={event.createdAt} title={fullTime(event.createdAt)}>{time(event.createdAt)}</time><span>{event.actor?.name}</span><strong>{actionNames[event.kind] ?? event.kind}</strong></li>)}</ol> : <p>Нет событий</p>;
+  return events.length ? <ol className="ytasks-history">{events.map(event => <li key={event.id}><time dateTime={event.createdAt} title={fullTime(event.createdAt)}>{time(event.createdAt)}</time><span>{event.actor?.name}</span><strong>{historyNames[event.kind] ?? event.kind}</strong></li>)}</ol> : <p>Нет событий</p>;
 }

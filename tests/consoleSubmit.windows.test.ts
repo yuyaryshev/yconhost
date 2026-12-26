@@ -196,9 +196,17 @@ it.runIf(process.platform === "win32" && process.env.YCONHOST_TEST_REAL_CODEX ==
       await until(async () => (await current()).status === "ready");
       await work.poll();
       expect(messages().filter(m => m === signal)).toHaveLength(1);
+      offers = [{ consoleId: live.id, taskId: 1, deliveryId, sessionId, status: "running", signal, wakeId: crypto.randomUUID() }];
+      await until(async () => { await work.poll(); return messages().filter(m => m === signal).length >= 2; });
+      work.dispose();
+      work = new YTasksWork(manager, app.locals.control, config);
+      await until(async () => (await current()).status === "ready");
+      await work.poll();
+      expect(messages().filter(m => m === signal)).toHaveLength(2);
       expect(app.locals.control.get(live.id).binding).toBeUndefined();
       expect(manager.list().find(row => row.id === live.id)?.runId).toBe(runId);
       audit.cases.push({ name: "YTasks existing live draft to free, restart", nativeCount: 1 });
+      audit.cases.push({ name: "YTasks same delivery, new wake, restart", nativeCount: 1 });
     } finally { work.dispose(); }
     audit.ok = true;
   } finally {

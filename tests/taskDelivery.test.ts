@@ -122,6 +122,10 @@ it("keeps the YTasks owner token on the server and forwards denials unchanged", 
     await client.post("/api/ytasks/act").send(body).expect(403);
     await client.post("/api/ytasks/act").set("Host", "127.0.0.1").set("Origin", "http://127.0.0.1").set("Sec-Fetch-Site", "same-origin").send(body).expect(403, { error: { code: "denied", message: "Lite owns the phase" } });
     expect(calls).toEqual([{ path: "/api/ytasks/act", token: bearer, body }]);
+    const block = { taskId: 1, expectedRevision: 2, requestId: "test", reason: "Question", text: "Ready?" };
+    await client.post("/api/ytasks/blocked-by").send(block).expect(403);
+    await client.post("/api/ytasks/blocked-by").set("Host", "127.0.0.1").set("Origin", "http://127.0.0.1").set("Sec-Fetch-Site", "same-origin").send(block).expect(403, { error: { code: "denied", message: "Lite owns the phase" } });
+    expect(calls.slice(1)).toEqual([{ path: "/api/ytasks/blocked-by", token: bearer, body: block }]);
   } finally {
     upstream.closeAllConnections(); await new Promise<void>(resolve => upstream.close(() => resolve()));
     app.locals.folders.dispose(); app.locals.control.dispose(); f.dispose();

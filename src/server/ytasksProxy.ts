@@ -17,7 +17,7 @@ export function ytasksRequest(config: YTasksProxyConfig, path: string, body?: un
 
 export function installYTasksProxy(app: Express, config = configuredProxy()): void {
   app.get("/api/ytasks/status", (_req, res) => res.json({ enabled: Boolean(config) }));
-  for (const operation of ["read", "act"] as const) {
+  for (const operation of ["read", "act", "blocked-by"] as const) {
     app.post(`/api/ytasks/${operation}`, async (req, res) => {
       const fail = (status: number, code: string, message: string) => res.status(status).json({ error: { code, message } });
       const origin = `${req.protocol}://${req.get("host")}`;

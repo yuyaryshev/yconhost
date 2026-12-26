@@ -13,7 +13,7 @@ const hour = 60 * 60 * 1000;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const service = "YTasks";
 type Work = {
-  consoleId: string; sessionId: string; taskId: number; deliveryId: string;
+  consoleId: string; sessionId: string; taskId: number; deliveryId: string; wakeId?: string;
   signal: string; status: "queued" | "running" | "waiting" | "blocked";
 };
 type Lease = {
@@ -21,6 +21,11 @@ type Lease = {
   lastInputAt?: string; closeAt?: number; deliveryId: string; writing?: boolean;
 };
 type Journal = { leases: Lease[]; consumed: string[] };
+
+// Follow-ups reuse the agent's delivery credential, not its deduplication key.
+function signalId(item: Work) {
+  return item.status === "queued" ? item.deliveryId : item.status === "running" ? item.wakeId : undefined;
+}
 
 export function taskSignal(id: string) {
   return "YTasks. Run node D:/b/Mine/GIT_Work/YTasks/scripts/agent.js " + id + " read and follow the instructions.";
@@ -35,11 +40,14 @@ function snapshot(value: any, now: number) {
     if (!item || typeof item.consoleId !== "string" || !item.consoleId || work.has(item.consoleId)
       || typeof item.sessionId !== "string" || !item.sessionId || !Number.isSafeInteger(item.taskId) || item.taskId < 1
       || typeof item.deliveryId !== "string" || !uuid.test(item.deliveryId) || ids.has(item.deliveryId)
+      || item.wakeId !== undefined && (item.status !== "running" || typeof item.wakeId !== "string" ||
+        !uuid.test(item.wakeId) || item.wakeId === item.deliveryId || ids.has(item.wakeId))
       || !["queued", "running", "waiting", "blocked"].includes(item.status) || item.signal !== taskSignal(item.deliveryId)) {
       throw Error("Invalid YTasks work entry");
     }
     work.set(item.consoleId, item);
     ids.add(item.deliveryId);
+    if (item.wakeId) ids.add(item.wakeId);
   }
   return { at, work };
 }
@@ -113,13 +121,14 @@ export class YTasksWork {
   }
 
   private async wake(item: Work, row: ConsoleRecord) {
-    if (liveConsole(row) || item.status !== "queued" || this.consumed.has(item.deliveryId)) return;
+    const key = signalId(item);
+    if (liveConsole(row) || !key || this.consumed.has(key)) return;
     const nativeId = workSession(row, item.sessionId);
     if (!nativeId || !this.eligible(row, item.sessionId, nativeId)) return;
     if (await this.manager.hasTaskDeliveryRun(row.id, nativeId)) return;
     if (!this.eligible(row, item.sessionId, nativeId) || liveConsole(row) || this.now() - this.lastSnapshot > 10_000) return;
     const started = this.manager.start(row.id);
-    if (!started.runId || !liveConsole(started)) { this.consumed.add(item.deliveryId); this.save(); return; }
+    if (!started.runId || !liveConsole(started)) { this.consumed.add(key); this.save(); return; }
     const lease: Lease = { consoleId: row.id, sessionId: item.sessionId, nativeId, runId: started.runId,
       deliveryId: item.deliveryId, lastInputAt: started.lastInputAt };
     this.leases.set(row.id, lease);
@@ -145,7 +154,8 @@ export class YTasksWork {
   // existing user run never gets a lease, a control binding or a close timer.
   private async deliver(item: Work, row: ConsoleRecord, lease?: Lease) {
     const { id, runId, lastInputAt } = row;
-    if (item.status !== "queued" || this.consumed.has(item.deliveryId) || !runId || !row.pid) return;
+    const key = signalId(item);
+    if (!key || this.consumed.has(key) || !runId || !row.pid) return;
     const nativeId = lease?.nativeId ?? workSession(row, item.sessionId);
     if (!nativeId) return;
     let interrupted = false;
@@ -159,7 +169,7 @@ export class YTasksWork {
     const stillAssigned = async () => {
       const latest = await this.readWork();
       const next = latest.work.get(id);
-      if (latest.at < observedAt || next?.status !== "queued" || next.taskId !== item.taskId ||
+      if (latest.at < observedAt || next?.status !== item.status || next.wakeId !== item.wakeId || next.taskId !== item.taskId ||
           next.sessionId !== item.sessionId || next.deliveryId !== item.deliveryId) return false;
       observedAt = latest.at;
       return true;
@@ -176,8 +186,8 @@ export class YTasksWork {
           if (!current() || this.now() - observedAt > 10_000) throw Error("YTasks delivery no longer current");
         },
         beforeFirstWrite: () => {
-          if (this.consumed.has(item.deliveryId)) throw Error("YTasks delivery already attempted");
-          this.consumed.add(item.deliveryId);
+          if (this.consumed.has(key)) throw Error("YTasks delivery already attempted");
+          this.consumed.add(key);
           if (lease) lease.writing = true;
           this.save();
           attempted = true;

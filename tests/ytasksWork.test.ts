@@ -15,9 +15,9 @@ import { createApp } from "../src/server/api.js";
 const hour = 3600000;
 const id = "example";
 const sessionId = randomUUID();
-const assignment = (status = "queued") => {
+const assignment = (status = "queued", wakeId?: string) => {
   const deliveryId = randomUUID();
-  return { consoleId: id, sessionId, taskId: 1, deliveryId, status, signal: taskSignal(deliveryId) };
+  return { consoleId: id, sessionId, taskId: 1, deliveryId, wakeId, status, signal: taskSignal(deliveryId) };
 };
 let cleanup: () => void;
 afterEach(() => { vi.restoreAllMocks(); cleanup(); });
@@ -65,6 +65,79 @@ function fixture() {
     enterCount() { return factory.sessions[0].writes.filter(w => w === "\r").length; }
   };
 }
+
+it("delivers each running wake once with the same credential, never taking ownership of a user run", async () => {
+  const f = fixture();
+  f.manager.start(id);
+  const offer = f.state.items[0];
+  await f.step();
+  offer.status = "running";
+  await f.step();
+  offer.wakeId = randomUUID();
+  f.state.status = "Working";
+  await f.step();
+  f.state.status = "Ready";
+  f.state.draft = "mine";
+  await f.step();
+  expect(f.enterCount()).toBe(1);
+  f.state.draft = "";
+  await f.step();
+  f.restart();
+  await f.step();
+  expect(f.enterCount()).toBe(2);
+  offer.wakeId = randomUUID();
+  await f.step();
+  expect(f.enterCount()).toBe(3);
+  expect(f.factory.sessions[0].writes.filter(w => w.includes(offer.signal))).toHaveLength(3);
+  expect(f.control.get(id).binding).toBeUndefined();
+  f.state.items = [];
+  await f.step();
+  await f.step(hour);
+  expect(f.factory.sessions[0].killed).toBe(false);
+});
+
+it("wakes a sleeping slot only on an explicit running wake, retaining its temporary lifecycle", async () => {
+  const f = fixture();
+  const item = assignment("running");
+  f.state.items = [item];
+  await f.step();
+  item.wakeId = "bad-id";
+  await f.step();
+  item.wakeId = randomUUID();
+  item.status = "waiting";
+  await f.step();
+  expect(f.factory.sessions).toHaveLength(0);
+  item.status = "running";
+  await f.step();
+  expect(f.enterCount()).toBe(1);
+  f.restart();
+  await f.step();
+  expect(f.enterCount()).toBe(1);
+  f.state.items = [];
+  await f.step();
+  await f.step(hour);
+  expect(f.factory.sessions[0].killed).toBe(true);
+  f.state.items = [item];
+  await f.step();
+  expect(f.factory.sessions).toHaveLength(1);
+});
+
+it.each([2, 3])("rechecks the wake ID at read %i and never retries a paste with uncertain outcome", async phase => {
+  const f = fixture();
+  f.manager.start(id);
+  const item = assignment("running", randomUUID());
+  f.state.items = [item];
+  let reads = 0;
+  f.state.duringRead = () => { if (++reads === phase) f.state.items = [{ ...item, wakeId: randomUUID() }]; };
+  await f.step();
+  expect(f.enterCount()).toBe(0);
+  expect(f.factory.sessions[0].writes).toHaveLength(phase === 2 ? 0 : 1);
+  f.restart();
+  f.state.items = [item];
+  f.state.draft = "";
+  await f.step();
+  expect(f.enterCount()).toBe(phase === 2 ? 1 : 0);
+});
 
 it("auto-closes only its own run at one hour, across a service restart, keeping the permanent slot", async () => {
   const f = fixture();

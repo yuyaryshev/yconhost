@@ -101,8 +101,18 @@
 .ytasks-steps, .ytasks-messages, .ytasks-history { margin: 6px 0 0; padding: 0; list-style: none; }
 .ytasks-steps li, .ytasks-history li { display: flex; gap: 8px; margin-bottom: 4px; }
 .ytasks-steps li[data-done="true"] > span { color: var(--success); }
-.ytasks-messages li { margin-bottom: 8px; }
+.ytasks-messages { max-height: 32dvh; overflow-y: auto; }
+.ytasks-messages li { padding: 6px 10px; border-left: 2px solid var(--border-strong); margin-bottom: 6px; overflow-wrap: anywhere; }
+.ytasks-messages [data-own=true] { border-color: var(--success); background: color-mix(in srgb, var(--success) 6%, transparent); }
+.ytasks-messages [data-question=true] { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); }
+.ytasks-messages p { margin: 3px 0 0; }
+.ytasks-messages time { margin-left: 5px; font-size: 12px; }
 .ytasks-messages small { margin-left: 10px; color: var(--warning); }
+.ytasks-chat, .ytasks-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.ytasks-chat textarea { min-width: 0; flex: 1 1 230px; }
+.ytasks-wait { color: var(--warning); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ytasks-wait:empty { display: none; }
+.ytasks-wait button { margin-left: auto; }
 .ytasks-action { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
 .ytasks-action textarea { flex: 1 1 210px; min-width: 0; }
 .ytasks-progress-fields { display: flex; gap: 8px; }

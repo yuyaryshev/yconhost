@@ -10,7 +10,7 @@ import { LogStore } from "../src/server/logStore.ts";
 import { loadSettings } from "../src/server/settings.ts";
 import { YTasksWork } from "../src/server/ytasksWork.ts";
 
-const config = { url: "http://127.0.0.1:4349", tokenFile: path.resolve("../YTasks/.local/temporary-test/owner.token") };
+const config = { url: "http://127.0.0.1:4349", tokenFile: path.resolve(process.env.YCONHOST_FIXTURE_TOKEN || "../YTasks/.local/temporary-test/owner.token") };
 if (process.env.YCONHOST_FIXTURE_ROOT) process.chdir(process.env.YCONHOST_FIXTURE_ROOT);
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "yc-wake-test-"));
 const settings = { ...loadSettings(path.join(dataDir, "absent")), dataDir };
