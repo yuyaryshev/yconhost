@@ -1,0 +1,243 @@
+import fs from "node:fs";
+import path from "node:path";
+import { readAgentJson, writeAgentJson } from "./agentFiles.js";
+import { codexComposer, composerOccupancy } from "./consoleInput.js";
+import type { ConsoleManager } from "./consoleManager.js";
+import type { ExternalControl } from "./externalControl.js";
+import { ycodexHome } from "./folders/ycodexLaunch.mjs";
+import { liveConsole, resumeTarget } from "./taskDelivery.js";
+import type { ConsoleRecord } from "./types.js";
+import { ytasksRequest, type YTasksProxyConfig } from "./ytasksProxy.js";
+
+const hour = 60 * 60 * 1000;
+const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const service = "YTasks";
+type Work = {
+  consoleId: string; sessionId: string; taskId: number; deliveryId: string;
+  signal: string; status: "queued" | "running" | "waiting" | "blocked";
+};
+type Lease = {
+  consoleId: string; runId: string; sessionId: string; nativeId: string;
+  lastInputAt?: string; closeAt?: number; deliveryId: string; writing?: boolean;
+};
+type Journal = { leases: Lease[]; consumed: string[] };
+
+export function taskSignal(id: string) {
+  return "YTasks. Run node D:/b/Mine/GIT_Work/YTasks/scripts/agent.js " + id + " read and follow the instructions.";
+}
+
+function snapshot(value: any, now: number) {
+  const at = Date.parse(value?.observedAt);
+  if (!Number.isFinite(at) || Math.abs(at - now) > 10_000 || !Array.isArray(value.items)) throw Error("Invalid or stale YTasks snapshot");
+  const work = new Map<string, Work>();
+  const ids = new Set<string>();
+  for (const item of value.items) {
+    if (!item || typeof item.consoleId !== "string" || !item.consoleId || work.has(item.consoleId)
+      || typeof item.sessionId !== "string" || !item.sessionId || !Number.isSafeInteger(item.taskId) || item.taskId < 1
+      || typeof item.deliveryId !== "string" || !uuid.test(item.deliveryId) || ids.has(item.deliveryId)
+      || !["queued", "running", "waiting", "blocked"].includes(item.status) || item.signal !== taskSignal(item.deliveryId)) {
+      throw Error("Invalid YTasks work entry");
+    }
+    work.set(item.consoleId, item);
+    ids.add(item.deliveryId);
+  }
+  return { at, work };
+}
+
+// A named resume must resolve to a single current native UUID. Never fall
+// back to a display name, the most recent session or a new chat.
+export function workSession(row: ConsoleRecord, sessionId: string, home = ycodexHome()) {
+  const target = resumeTarget(row);
+  if (!target || target[2] !== sessionId || row.sourceKey !== sessionId
+    || (row.sourceValues?.session_id || row.pinnedVariables?.session_id || row.sourceKey) !== sessionId) return;
+  const actual = resumeTarget({ ...row, command: row.args.at(-1) ?? "" });
+  if (!actual || actual[1] !== target[1] || actual[2] !== sessionId) return;
+  if (uuid.test(sessionId)) return sessionId;
+  if (target[1].toLowerCase() !== "ycodex" || /YCODEX_HOME\s*=/i.test(row.command)) return;
+  try {
+    const names = new Map<string, string>();
+    for (const line of fs.readFileSync(path.join(home, "session_index.jsonl"), "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      const entry = JSON.parse(line);
+      if (uuid.test(entry.id)) names.set(entry.id, entry.thread_name);
+    }
+    const exact = [...names].filter(([, name]) => name === sessionId);
+    if (exact.length === 1) return exact[0][0];
+  } catch { /* Missing or partially written index: leave the task queued. */ }
+}
+
+export class YTasksWork {
+  private readonly file: string;
+  private readonly leases: Map<string, Lease>;
+  private readonly consumed: Set<string>;
+  private readonly detach: () => void;
+  private timer?: ReturnType<typeof setTimeout>;
+  private stopped = false;
+  private polling = false;
+  private failed = false;
+  private lastSnapshot = 0;
+
+  constructor(private manager: ConsoleManager, private control: ExternalControl, private config: YTasksProxyConfig,
+    private now = Date.now) {
+    this.file = path.join(manager.getSettings().dataDir, "ytasks-work.json");
+    const state = readAgentJson<Journal>(this.file, { leases: [], consumed: [] });
+    this.leases = new Map(state.leases.map(lease => [lease.consoleId, lease]));
+    this.consumed = new Set(state.consumed);
+    this.detach = manager.onIntervention(id => this.release(id));
+  }
+
+  private save() {
+    writeAgentJson(this.file, { leases: [...this.leases.values()], consumed: [...this.consumed] });
+  }
+
+  private release(id: string) {
+    const lease = this.leases.get(id);
+    if (!lease) return;
+    this.leases.delete(id);
+    this.consumed.add(lease.deliveryId);
+    const binding = this.control.get(id).binding;
+    if (binding?.serviceId === service && binding.runId === lease.runId) this.control.release(id, lease.runId, binding.id);
+    this.save();
+  }
+
+  private eligible(row: ConsoleRecord, sessionId: string, nativeId: string) {
+    if (this.stopped || !this.manager.runtimeAvailable() || row.runtimeConnected === false
+      || row.project !== this.manager.getSettings().codexContexts.projectName || !row.persistent
+      || row.runtimeAgent || row.readonly || row.orphaned || row.pendingRestart || row.nativeCli?.visible
+      || workSession(row, sessionId) !== nativeId) return false;
+    const view = this.control.get(row.id);
+    if (view.disconnected || view.binding && view.binding.serviceId !== service) return false;
+    const rows = this.manager.list();
+    return rows.includes(row) && !rows.some(other => other.id !== row.id && liveConsole(other) &&
+      (other.command.toLowerCase().includes(nativeId.toLowerCase()) ||
+       other.sourceKey && workSession(other, other.sourceKey) === nativeId));
+  }
+
+  private async wake(item: Work, row: ConsoleRecord) {
+    if (liveConsole(row) || item.status !== "queued" || this.consumed.has(item.deliveryId)) return;
+    const nativeId = workSession(row, item.sessionId);
+    if (!nativeId || !this.eligible(row, item.sessionId, nativeId)) return;
+    if (await this.manager.hasTaskDeliveryRun(row.id, nativeId)) return;
+    if (!this.eligible(row, item.sessionId, nativeId) || liveConsole(row) || this.now() - this.lastSnapshot > 10_000) return;
+    const started = this.manager.start(row.id);
+    if (!started.runId || !liveConsole(started)) { this.consumed.add(item.deliveryId); this.save(); return; }
+    const lease: Lease = { consoleId: row.id, sessionId: item.sessionId, nativeId, runId: started.runId,
+      deliveryId: item.deliveryId, lastInputAt: started.lastInputAt };
+    this.leases.set(row.id, lease);
+    this.save();
+    this.banner(lease);
+  }
+
+  private banner(lease: Lease) {
+    const text = lease.closeAt
+      ? "Временный запуск. Закрытие после " + new Date(lease.closeAt).toLocaleTimeString("ru-RU") + ". Ручной ввод отменит закрытие."
+      : "Временный запуск для задания. Ручной ввод отменит автоматическое управление.";
+    const current = this.control.get(lease.consoleId).binding;
+    this.control.acquire(lease.consoleId, lease.runId, service, current?.panel?.text === text ? undefined : { text, actions: [] });
+  }
+
+  private async readWork() {
+    const response = await ytasksRequest(this.config, "/internal/yconsole/work");
+    if (!response.ok) throw Error("YTasks work HTTP " + response.status);
+    return snapshot(await response.json(), this.now());
+  }
+
+  private async reconcile(lease: Lease, item?: Work) {
+    if (this.stopped) return;
+    const id = lease.consoleId;
+    const row = this.manager.list().find(record => record.id === id);
+    const owns = () => row && this.leases.get(id) === lease && row.runId === lease.runId && liveConsole(row)
+      && this.eligible(row, lease.sessionId, lease.nativeId);
+    if (!row || !owns() || lease.writing || lease.lastInputAt !== row.lastInputAt || item && item.sessionId !== lease.sessionId) {
+      this.release(id);
+      return;
+    }
+    if (item && (lease.closeAt || item.deliveryId !== lease.deliveryId)) {
+      lease.closeAt = undefined;
+      lease.deliveryId = item.deliveryId;
+      this.save();
+    } else if (!item && !lease.closeAt) {
+      lease.closeAt = this.now() + hour;
+      this.save();
+    }
+    this.banner(lease);
+    if (row.status === "starting" || (item ? item.status !== "queued" || this.consumed.has(item.deliveryId) : this.now() < lease.closeAt!)) return;
+    const lastOutputAt = row.lastOutputAt;
+    const screen = await codexComposer(await this.manager.terminalScreen(id, false));
+    if (!owns() || this.now() - this.lastSnapshot > 10_000 || screen.sessionId !== lease.nativeId || composerOccupancy(screen) !== "free") return;
+    if (!item) {
+      // The snapshot above may have taken time. Check for a newly assigned
+      // task and for local intervention again before closing this exact run.
+      let latest;
+      try { latest = await this.readWork(); }
+      catch {
+        lease.closeAt = undefined;
+        this.save();
+        return;
+      }
+      if (latest.at < this.lastSnapshot || !owns() || lease.lastInputAt !== row.lastInputAt) return;
+      if (latest.work.has(id)) {
+        lease.closeAt = undefined;
+        this.save();
+        return;
+      }
+      if (row.lastOutputAt !== lastOutputAt) return;
+      this.release(id);
+      this.manager.stop(id);
+      return;
+    }
+    // Journal before the first PTY write. A crash or uncertain ACK never
+    // authorizes a second paste or Enter for the same delivery.
+    this.consumed.add(item.deliveryId);
+    lease.writing = true;
+    this.save();
+    const result = await this.manager.writeText(id, item.signal, false, {
+      sessionId: lease.nativeId,
+      check: () => { if (!owns()) throw Error("Temporary ownership lost"); }
+    });
+    if (this.leases.get(id) !== lease) return;
+    if (result.status !== "submitted" && result.status !== "queued") {
+      console.warn("[ytasks] signal not confirmed; no retry", id, item.taskId, result.status);
+      this.release(id);
+      return;
+    }
+    lease.writing = false;
+    lease.lastInputAt = row.lastInputAt;
+    this.save();
+  }
+
+  async poll() {
+    if (this.stopped || this.polling) return;
+    this.polling = true;
+    try {
+      const { at, work } = await this.readWork();
+      if (this.stopped || at <= this.lastSnapshot) return;
+      if (!this.manager.runtimeAvailable()) throw Error("Terminal host offline");
+      this.lastSnapshot = at;
+      this.failed = false;
+      const rows = this.manager.list();
+      for (const item of work.values()) {
+        const row = rows.find(record => record.id === item.consoleId);
+        if (row && !this.leases.has(row.id)) await this.wake(item, row);
+      }
+      await Promise.all([...this.leases.values()].map(async lease => {
+        try { await this.reconcile(lease, work.get(lease.consoleId)); }
+        catch { console.warn("[ytasks] check failed, not closing", lease.consoleId); }
+      }));
+    } catch (error) {
+      if (!this.failed) console.warn("[ytasks] polling suspended", (error as Error).message);
+      this.failed = true;
+      // No work can be inferred from an outage. Require a fresh idle window.
+      if ([...this.leases.values()].some(lease => lease.closeAt)) {
+        for (const lease of this.leases.values()) lease.closeAt = undefined;
+        this.save();
+      }
+    } finally { this.polling = false; }
+  }
+
+  start() {
+    this.timer = setInterval(() => void this.poll().catch(() => console.error("[ytasks] journal unavailable")), 5000);
+    this.timer.unref();
+  }
+  dispose() { this.stopped = true; clearInterval(this.timer); this.detach(); }
+}

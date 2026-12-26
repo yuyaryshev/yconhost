@@ -11,6 +11,8 @@ export interface ConsoleWriteResult {
 }
 
 export interface ComposerScreen {
+  status?: string;
+  sessionId?: string;
   ready: boolean;
   empty: boolean;
   draft: string;
@@ -27,7 +29,13 @@ export async function codexComposer(screen: TerminalScreen): Promise<ComposerScr
     const lines = Array.from({ length: screen.rows }, (_, y) => buffer.getLine(buffer.baseY + y)?.translateToString(true) ?? "");
     let prompt = -1;
     for (let y = 0; y < lines.length; y++) if (/^\s*\u203a(?: |$)/u.test(lines[y])) prompt = y;
-    const end = screen.rows - 3;
+    // The configured status line can wrap at the session ID. Only inspect
+    // the footer after the blank composer separator, never transcript text.
+    const footer = lines.findIndex((line, y) => y >= Math.max(screen.rows - 5, prompt + 2, buffer.cursorY + 2) && !lines[y - 1]?.trim() && /\u00b7/.test(line));
+    const statusLine = footer < 0 ? "" : lines.slice(footer, -1).map(line => line.trim()).join("");
+    const status = /\u00b7\s*(Ready|Working|Thinking|Waiting|Running|Busy)$/i.exec(statusLine)?.[1].toLowerCase();
+    const sessionId = /([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\s*\u00b7\s*[^\u00b7]+$/i.exec(statusLine)?.[1];
+    const end = status || sessionId ? footer - 1 : screen.rows - 3;
     const ready = terminal.modes.bracketedPasteMode && prompt >= 0 && prompt <= end && end - prompt <= 12
       && buffer.cursorY >= prompt && buffer.cursorY <= end
       && !/input disabled|direct input is disabled|reconnecting|disconnected|Vim: Normal/i.test(lines.slice(prompt).join("\n"));
@@ -48,8 +56,14 @@ export async function codexComposer(screen: TerminalScreen): Promise<ComposerScr
     }
     const history = lines.slice(0, prompt).join("\n");
     const queueStart = history.lastIndexOf("Queued follow-up inputs");
-    return { ready, empty: !hasText, draft: content.join("\n").trim(), history, queue: queueStart < 0 ? "" : history.slice(queueStart) };
+    return { ready, empty: !hasText, draft: content.join("\n").trim(), history, queue: queueStart < 0 ? "" : history.slice(queueStart), status, sessionId };
   } finally { terminal.dispose(); }
+}
+
+export function composerOccupancy(screen: ComposerScreen) {
+  if (!screen.ready) return "unknown";
+  if (!screen.empty || screen.queue) return "busy";
+  return screen.status === "ready" ? "free" : screen.status ? "busy" : "unknown";
 }
 
 const compact = (value: string) => value.replace(/\s/gu, "");
@@ -74,6 +88,7 @@ function showsUserMessage(history: string, text: string): boolean {
 
 export async function writeConsoleText(options: {
   data: string;
+  automaticSessionId?: string;
   waitForUserConfirmation: boolean;
   codex: boolean;
   runId?: string;
@@ -90,6 +105,7 @@ export async function writeConsoleText(options: {
   let attempted = false;
   try {
     const before = await codexComposer(await options.read());
+    if (options.automaticSessionId && (before.sessionId !== options.automaticSessionId || composerOccupancy(before) !== "free")) return result("error", "none", "Expected an idle matching session. Nothing was written.");
     if (!before.ready || !before.empty) return result("error", "none", before.ready ? "The composer already contains a draft. Nothing was written or replaced." : "The target composer is not ready or cannot be identified safely. Nothing was written.");
     attempted = true;
     await options.write(`\x1b[200~${text}\x1b[201~`);
@@ -111,6 +127,7 @@ export async function writeConsoleText(options: {
     // then recheck ownership before sending exactly one confirmation key.
     await new Promise(resolve => setTimeout(resolve, 250));
     const current = await codexComposer(await options.read());
+    if (options.automaticSessionId && (current.sessionId !== options.automaticSessionId || current.status !== "ready")) return result("unconfirmed", "none", "Session or status changed after paste; no Enter was sent.");
     if (!current.ready || current.draft !== pasted.draft || !matchesDraft(current.draft, text)) return result("unconfirmed", "none", "The composer changed before confirmation. No submit key was sent; inspect it manually.");
     submitKeySent = true;
     await options.write("\r");

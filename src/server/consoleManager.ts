@@ -40,6 +40,16 @@ export class ConsoleManager {
   private readonly folders = new Map<string, FolderInfo>();
   private disposed = false;
   private readonly inputOperations = new Set<string>();
+  private readonly intervention = new Set<(id: string) => void>();
+
+  onIntervention(listener: (id: string) => void) {
+    this.intervention.add(listener);
+    return () => this.intervention.delete(listener);
+  }
+
+  private manualInput(id: string) {
+    for (const listener of this.intervention) listener(id);
+  }
 
   constructor(
     private settings: AppSettings,
@@ -119,9 +129,9 @@ export class ConsoleManager {
     if (run.status === "exited") item.session = undefined;
   }
 
-  async terminalScreen(id: string): Promise<TerminalScreen> {
+  async terminalScreen(id: string, touch = true): Promise<TerminalScreen> {
     const item = this.requireConsole(id);
-    this.touchAccess(item);
+    if (touch) this.touchAccess(item);
     if (item.session?.snapshot) return item.session.snapshot();
     return { output: this.logs.read(id), cols: this.settings.terminal.cols, rows: this.settings.terminal.rows };
   }
@@ -462,7 +472,7 @@ export class ConsoleManager {
       if (!current()) return;
       item.record.pid = pid; item.record.status = "running"; item.record.updatedAt = new Date().toISOString(); this.persist();
     });
-    session.onNativeWindow?.(state => { if (current()) { item.record.nativeCli = state; item.mirror?.resize(state.cols, state.rows); } });
+    session.onNativeWindow?.(state => { if (current()) { if (state.visible) this.manualInput(item.record.id); item.record.nativeCli = state; item.mirror?.resize(state.cols, state.rows); } });
     session.onState?.(state => { if (current()) { this.applyRuntimeState(item, state); this.schedulePersist(); } });
     session.onExit(exitCode => {
       if (this.consoles.get(item.record.id) !== item) return;
@@ -626,6 +636,7 @@ export class ConsoleManager {
   }
 
   async write(id: string, data: string): Promise<void> {
+    if (data) this.manualInput(id);
     if (this.inputOperations.has(id)) throw new Error("Console text operation in progress; raw input was not sent. Wait for its result.");
     const item = this.requireConsole(id, true);
     this.touchAccess(item);
@@ -640,8 +651,9 @@ export class ConsoleManager {
     this.persist();
   }
 
-  async writeText(id: string, data: string, waitForUserConfirmation: boolean): Promise<ConsoleWriteResult> {
+  async writeText(id: string, data: string, waitForUserConfirmation: boolean, automation?: { sessionId: string; check: () => void }): Promise<ConsoleWriteResult> {
     if (typeof data !== "string" || typeof waitForUserConfirmation !== "boolean") throw new Error("data must be a string and waitForUserConfirmation must be boolean");
+    if (!automation) this.manualInput(id);
     const item = this.requireConsole(id, true);
     if (!item.session) throw new Error(`Console ${id} is not running`);
     if (this.inputOperations.has(id)) throw new Error("Console text operation already in progress; input was not sent");
@@ -649,9 +661,12 @@ export class ConsoleManager {
     const runId = item.record.runId;
     this.inputOperations.add(id);
     this.touchAccess(item);
-    const assertCurrent = () => { if (item.session !== session || item.record.runId !== runId || this.disposed) throw new Error("Console run changed or stopped"); };
+    const assertCurrent = () => {
+      if (this.consoles.get(id) !== item || item.session !== session || item.record.runId !== runId || this.disposed) throw new Error("Console run changed or stopped");
+      automation?.check();
+    };
     try {
-      return await writeConsoleText({ data, waitForUserConfirmation, runId,
+      return await writeConsoleText({ data, waitForUserConfirmation, runId, automaticSessionId: automation?.sessionId,
         codex: !item.record.runtimeAgent && /\b(?:ycodex|codex)(?:\.exe|\.cmd)?(?:[\s"']|$)/i.test([item.record.command, item.record.shell, ...item.record.args].join(" ")),
         read: async () => { assertCurrent(); const screen = await this.terminalScreen(id); assertCurrent(); return screen; },
         write: async text => { assertCurrent(); await session.write(text); assertCurrent(); item.record.lastInputAt = session.lastInputAt ?? new Date().toISOString(); item.record.updatedAt = item.record.lastInputAt; this.persist(); }
@@ -660,6 +675,7 @@ export class ConsoleManager {
   }
 
   async runCommand(id: string, command: string, options: { wait?: boolean; timeoutMs?: number } = {}): Promise<{ status: "started" | "completed"; id: string; command: string; output?: string; exitCode?: number; timedOut?: boolean }> {
+    this.manualInput(id);
     if (this.inputOperations.has(id)) throw new Error("Console text operation in progress; command was not sent");
     const item = this.requireConsole(id, true);
     this.touchAccess(item);
@@ -726,6 +742,7 @@ export class ConsoleManager {
   }
 
   async nativeWindow(id: string, visible?: boolean) {
+    if (visible) this.manualInput(id);
     const item = this.requireConsole(id, true);
     this.touchAccess(item);
     const session = item.session;
@@ -737,6 +754,7 @@ export class ConsoleManager {
   }
 
   async signal(id: string, signal: string): Promise<void> {
+    this.manualInput(id);
     const item = this.requireConsole(id, true);
     this.touchAccess(item);
     if (!item.session) {

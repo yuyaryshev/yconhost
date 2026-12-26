@@ -6,6 +6,7 @@ import type { TaskDeliveryState } from "../shared/ytasks.js";
 import { readAgentJson, runtimeId, writeAgentJson } from "./agentFiles.js";
 import type { ConsoleManager } from "./consoleManager.js";
 import type { ConsoleRecord } from "./types.js";
+import { codexComposer, composerOccupancy } from "./consoleInput.js";
 
 type Condition = "ifSleeping" | "ifFree" | "ifSameTurn";
 type DeliveryRequest = { operationId: string; expectedSession: string; expectedGeneration: string; condition: Condition; text?: string; turnId?: string; correlation?: string };
@@ -22,11 +23,16 @@ export interface TaskDeliveryAuthority {
 export type TaskDeliveryConfig = { tokenFile: string; bindingsFile: string; authority?: TaskDeliveryAuthority };
 type JournalEntry = { signature: string; receipt: Receipt };
 const sessionPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
-const liveConsole = (row: ConsoleRecord) => Boolean(row.pid) || ["starting", "running", "ready"].includes(row.status);
-const sessionOf = (row: Pick<ConsoleRecord, "sourceValues" | "pinnedVariables">) => {
-  const value = row.sourceValues?.session_id ?? row.pinnedVariables?.session_id;
+export const liveConsole = (row: ConsoleRecord) => Boolean(row.pid) || ["starting", "running", "ready"].includes(row.status);
+const sessionOf = (row: ConsoleRecord) => {
+  const value = row.sourceValues?.session_id || row.pinnedVariables?.session_id || row.sourceKey;
   return typeof value === "string" && sessionPattern.test(value) ? value : null;
 };
+export function resumeTarget(row: ConsoleRecord) {
+  const segments = row.command.match(/(?:"[^"]*"|'[^']*'|[^"'&|\r\n])+/g) ?? [];
+  const launches = segments.filter(segment => /^\s*y?codex(?:\.exe|\.cmd)?\s+/i.test(segment));
+  return launches.length === 1 ? /^\s*(y?codex)(?:\.exe|\.cmd)?\s+(?:--[\w-]+\s+)*resume\s+"?([\w-]+)"?(?=\s|$)/i.exec(launches[0]) : null;
+}
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 function parseRequest(body: any): DeliveryRequest {
@@ -64,12 +70,7 @@ class TaskDelivery {
     const generation = sessionId && (liveConsole(row) && row.runId || digest([id, sessionId, row.runId, row.command, row.cwd, row.shell, row.args]));
     const state: TaskDeliveryState = { consoleId: id, occupancy: "unknown", sessionId, generation, observedAt: new Date().toISOString(), canAccept: false, canWake: false };
     if (!sessionId || !generation || row.readonly || row.runtimeAgent || row.pendingRestart || row.orphaned || row.project !== this.manager.getSettings().codexContexts.projectName) return { row, state: { ...state, reason: "unverified_session" } };
-    const segments = row.command.match(/(?:"[^"]*"|'[^']*'|[^"'&|\r\n])+/g) ?? [];
-    const resumeIds = segments.flatMap(segment => {
-      const match = /^\s*y?codex(?:\.exe|\.cmd)?\s+(?:--[\w-]+\s+)*resume\s+"?([\da-f-]{36})(?=["\s]|$)/i.exec(segment);
-      return match ? [match[1]] : [];
-    });
-    if (resumeIds.length !== 1 || resumeIds[0] !== sessionId) return { row, state: { ...state, reason: "unverified_launch" } };
+    if (resumeTarget(row)?.[2] !== sessionId) return { row, state: { ...state, reason: "unverified_launch" } };
     const target = { consoleId: id, sessionId, generation };
     if (!this.manager.runtimeAvailable() || this.manager.list().some(other => other.id !== id && liveConsole(other) && (sessionOf(other)?.toLowerCase() === sessionId.toLowerCase() || other.command.toLowerCase().includes(sessionId.toLowerCase())))) return { row, state: { ...state, reason: "conflicting_or_unavailable_host" } };
     if (!this.bound(id, sessionId)) return { row, state: { ...state, reason: "not_bound" } };
@@ -165,10 +166,28 @@ export function installTaskDelivery(app: Express, manager: ConsoleManager, confi
   app.get("/api/task-delivery/consoles/:id", route(req => delivery.state(id(req))));
   app.post("/api/task-delivery/consoles/:id", route(req => delivery.submit(id(req), req.body)));
   app.get("/api/task-delivery/operations/:id", route(req => delivery.receipt(id(req))));
+  // Passive display and wait observations never grant delivery rights or touch TTL.
+  const occupancy = async (row: ConsoleRecord): Promise<TaskDeliveryState["occupancy"]> => {
+    if (row.readonly || row.runtimeAgent || !manager.runtimeAvailable() || row.runtimeConnected === false) return "unknown";
+    if (!liveConsole(row)) return "sleeping";
+    if (config?.authority) {
+      const state = await delivery.state(row.id);
+      if (state && state.occupancy !== "unknown") return state.occupancy;
+    }
+    if (!/\by?codex(?:\.exe|\.cmd)?\s/i.test(row.command)) return "unknown";
+    try {
+      const screen = await codexComposer(await manager.terminalScreen(row.id, false));
+      if (manager.list().find(item => item.id === row.id) !== row || !liveConsole(row)) return "unknown";
+      return composerOccupancy(screen);
+    } catch { return "unknown"; }
+  };
   app.get("/api/ytasks/consoles/:id/occupancy", route(async req => {
-    const state = await delivery.state(id(req));
-    if (!state) return undefined;
-    return { occupancy: state.occupancy, observedAt: state.observedAt };
+    const row = manager.list().find(item => item.id === id(req));
+    return row && { occupancy: await occupancy(row), observedAt: new Date().toISOString() };
+  }, false));
+  app.get("/api/ytasks/occupancy", route(async () => {
+    const rows = manager.list().filter(row => !row.readonly);
+    return Object.fromEntries(await Promise.all(rows.map(async row => [row.id, await occupancy(row)])));
   }, false));
 }
 

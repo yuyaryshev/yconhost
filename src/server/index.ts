@@ -9,6 +9,8 @@ import { PtyTerminalFactory } from "./terminal.js";
 import { FolderService } from "./folderService.js";
 import { migrateBuiltinFolders } from "./folderMigration.js";
 import { RuntimeClient } from "./runtimeClient.js";
+import { configuredProxy } from "./ytasksProxy.js";
+import { YTasksWork } from "./ytasksWork.js";
 
 async function main(): Promise<void> {
   const settings = loadSettings();
@@ -20,6 +22,9 @@ async function main(): Promise<void> {
   folders.adoptRegistry();
   await folders.initialize();
   const app = createApp(manager, { folders });
+  const tasks = configuredProxy();
+  const work = tasks && process.env.YCONHOST_YTASKS_WORK === "1" && factory instanceof RuntimeClient
+    ? new YTasksWork(manager, app.locals.control, tasks) : undefined;
   const server = http.createServer(app);
   const wss = attachWebSocket(server, manager, folders);
 
@@ -27,6 +32,7 @@ async function main(): Promise<void> {
   function shutdown(): void {
     if (shuttingDown) return;
     shuttingDown = true;
+    work?.dispose();
     folders.dispose();
     app.locals.control.dispose();
     manager.dispose();
@@ -43,6 +49,7 @@ async function main(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(settings.port, settings.host, () => {
+      work?.start();
       console.log(`yconhost listening on http://${settings.host}:${settings.port}`);
       resolve();
     });

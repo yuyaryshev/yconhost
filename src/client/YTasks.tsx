@@ -70,24 +70,27 @@ function Status({ task }: { task: TaskRow }) {
   return <span className="ytasks-status" data-status={task.status}><span aria-hidden="true">{statuses[task.status] ?? "\u2022"}</span>{task.statusLabel}</span>;
 }
 
-export function YTasksRecent({ consoleId, onOpen }: { consoleId: string; onOpen: (id: number) => void }) {
-  const { data, error } = useRead<TaskBoard>({ view: "board", consoleId, limit: 3 }, 0, 2500);
-  const [occupancy, setOccupancy] = useState<TaskOccupancy>("unknown");
+export function useConsoleOccupancy() {
+  const [states, setStates] = useState<Record<string, TaskOccupancy>>({});
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    setOccupancy("unknown");
     const poll = async () => {
       try {
-        const response = await fetch(`/api/ytasks/consoles/${encodeURIComponent(consoleId)}/occupancy`, { signal: controller.signal });
+        const response = await fetch("/api/ytasks/occupancy", { signal: controller.signal });
         if (!response.ok) throw new Error();
         const value = await response.json();
-        if (!controller.signal.aborted) setOccupancy(Object.hasOwn(occupancyLabels, value.occupancy) ? value.occupancy : "unknown");
-      } catch { if (!controller.signal.aborted) setOccupancy("unknown"); }
+        if (!controller.signal.aborted) setStates(value);
+      } catch { if (!controller.signal.aborted) setStates({}); }
       if (!controller.signal.aborted) timer = setTimeout(() => void poll(), 2500);
     };
     void poll(); return () => { controller.abort(); clearTimeout(timer); };
-  }, [consoleId]);
+  }, []);
+  return states;
+}
+
+export function YTasksRecent({ consoleId, occupancy = "unknown", onOpen }: { consoleId: string; occupancy?: TaskOccupancy; onOpen: (id: number) => void }) {
+  const { data, error } = useRead<TaskBoard>({ view: "board", consoleId, limit: 3 }, 0, 2500);
   return <section className="ytasks-recent" aria-label="Последние задачи исполнителя">
     <div className="ytasks-occupancy" role="status" data-occupancy={occupancy}><i aria-hidden="true" />{occupancyLabels[occupancy]}</div>
     {data?.tasks.slice(0, 3).map(task => <button key={task.id} type="button" className="ytasks-recent-row" data-status={task.status} onClick={() => onOpen(task.id)}><Status task={task} /><span title={task.title}>{task.title}</span></button>)}
