@@ -10,7 +10,13 @@ const statuses: Record<string, string> = { queued: "\u25f7", running: "\u25d4", 
 const occupancyLabels: Record<TaskOccupancy, string> = { sleeping: "Спит", free: "Свободен", busy: "Занят", draft: "Draft", unknown: "Занятость неизвестна" };
 const actionNames: Record<string, string> = { claim: "Взять задачу", progress: "Обновить прогресс", submit: "Сдать результат", accept: "Принять", return: "Вернуть на доработку", cancel: "Отменить задачу" };
 const blockNames: Record<string, string> = { Question: "Ждать ответа", AnotherTask: "Ждать задачу", Time: "Ждать до даты" };
-const historyNames: Record<string, string> = { ...actionNames, message: "Сообщение", blocked_by: "Ожидание", create: "Создание" };
+const historyNames: Record<string, string> = { ...actionNames, message: "Сообщение", resumed: "Работа возобновлена", create: "Создание" };
+
+function historyName(event: TaskEvent) {
+  if (event.kind !== "blockedBy") return historyNames[event.kind] ?? event.kind;
+  const reason = event.data.reason;
+  return reason === "ClearWait" ? "Ожидание снято" : blockNames[String(reason)] ?? "Ожидание";
+}
 const textActions = new Set(["submit", "return", "cancel", "Question", "progress"]);
 
 async function invoke<T>(verb: "read" | "act" | "blocked-by", body: Payload, signal?: AbortSignal): Promise<T> {
@@ -258,5 +264,5 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
 }
 
 function History({ events }: { events: TaskEvent[] }) {
-  return events.length ? <ol className="ytasks-history">{events.map(event => <li key={event.id}><time dateTime={event.createdAt} title={fullTime(event.createdAt)}>{time(event.createdAt)}</time><span>{event.actor?.name}</span><strong>{historyNames[event.kind] ?? event.kind}</strong></li>)}</ol> : <p>Нет событий</p>;
+  return events.length ? <ol className="ytasks-history">{events.map(event => <li key={event.id}><time dateTime={event.createdAt} title={fullTime(event.createdAt)}>{time(event.createdAt)}</time><span>{event.actor?.name}</span><strong>{historyName(event)}</strong></li>)}</ol> : <p>Нет событий</p>;
 }
