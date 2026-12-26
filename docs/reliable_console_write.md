@@ -192,6 +192,8 @@ published and verified the hint in native tools/list and both Fluent views.
 Production UI deployed. At staging time the unmanaged HTTP PID 23888 still
 owned 4011 and advertised the old tools; the updated PM2 process PID 38548
 was waiting for the listener. All 11 active PID/runId pairs and terminal-host
-7096 remained unchanged. After handover verify listener ownership, health,
-PID/runId pairs and tools/list before reporting the server rollout complete.
+7096 remained unchanged. Handover completed on 26 December with 7251710:
+PM2 and the 4011 listener matched (PID 9080), health was OK, all 16 runs
+active at handover survived, and tools/list showed the YTasks hint on all
+five input methods.
 Backup: `data/deploy-backups/draft-b35affb`.
