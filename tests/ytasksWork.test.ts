@@ -355,6 +355,35 @@ it("only resolves unambiguous current YCodex names and the actual resume target"
   expect(workSession({ ...row, args: ["/K", "ycodex resume other"] }, "alias", f.dataDir)).toBeUndefined();
 });
 
+it("reports Claude Code occupancy to both UI and wait without sending input or touching TTL", async () => {
+  const f = fixture();
+  const app = createApp(f.manager);
+  try {
+    const api = request(app);
+    const url = "/api/ytasks/consoles/example/occupancy";
+    const row = f.manager.list()[0];
+    row.command = "cd /d D:\\repo && title example && claude --resume " + sessionId;
+    expect((await api.get(url)).body.occupancy).toBe("sleeping");
+    f.manager.start(id);
+    const before = row.lastAccessedAt;
+    const snapshot = vi.spyOn(f.manager, "terminalScreen");
+    const bar = "─".repeat(50);
+    for (const [draft, footer, expected] of [
+      ["", "auto mode on", "free"], ["", "esc to interrupt", "busy"],
+      ["user input", "esc to interrupt", "draft"], ["user input", "", "draft"]
+    ]) {
+      snapshot.mockResolvedValue({ cols: 80, rows: 20, output: "\x1bc\x1b[?2004h\x1b[16;1H" +
+        bar + " example ─\r\n❯\u00a0" + draft + "\r\n" + bar + "\r\nClaude\r\n" + footer + "\x1b[17;3H" });
+      expect((await api.get(url)).body.occupancy).toBe(expected);
+      expect((await api.get("/api/ytasks/occupancy")).body.example).toBe(expected);
+    }
+    row.command = "echo claude";
+    expect((await api.get(url)).body.occupancy).toBe("unknown");
+    expect(row.lastAccessedAt).toBe(before);
+    expect(f.factory.sessions[0].writes).toEqual([]);
+  } finally { app.locals.control.dispose(); app.locals.folders.dispose(); }
+});
+
 it("observes the wrapped status line and drafts in the sidebar and wait API without touching TTL", async () => {
   const f = fixture();
   const app = createApp(f.manager);

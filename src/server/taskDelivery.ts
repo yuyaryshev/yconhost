@@ -7,6 +7,7 @@ import { readAgentJson, runtimeId, writeAgentJson } from "./agentFiles.js";
 import type { ConsoleManager } from "./consoleManager.js";
 import type { ConsoleRecord } from "./types.js";
 import { codexComposer, composerOccupancy } from "./consoleInput.js";
+import { claudeOccupancy } from "./claudeOccupancy.js";
 
 type Condition = "ifSleeping" | "ifFree" | "ifSameTurn";
 type DeliveryRequest = { operationId: string; expectedSession: string; expectedGeneration: string; condition: Condition; text?: string; turnId?: string; correlation?: string };
@@ -174,11 +175,15 @@ export function installTaskDelivery(app: Express, manager: ConsoleManager, confi
       const state = await delivery.state(row.id);
       if (state && state.occupancy !== "unknown") return state.occupancy;
     }
-    if (!/\by?codex(?:\.exe|\.cmd)?\s/i.test(row.command)) return "unknown";
+    const claude = /(?:^|[&|])\s*"?(?:[^"&|\r\n]*[\\/])?claude(?:\.exe|\.cmd)?"?(?=\s|$|[&|])/i.test(row.command)
+      || /(?:^|[\\/])claude(?:\.exe|\.cmd)?$/i.test(row.shell);
+    if (!claude && !/\by?codex(?:\.exe|\.cmd)?\s/i.test(row.command)) return "unknown";
     try {
-      const screen = await codexComposer(await manager.terminalScreen(row.id, false));
-      if (manager.list().find(item => item.id === row.id) !== row || !liveConsole(row)) return "unknown";
-      return composerOccupancy(screen);
+      const runId = row.runId;
+      const screen = await manager.terminalScreen(row.id, false);
+      const observed = claude ? await claudeOccupancy(screen) : composerOccupancy(await codexComposer(screen));
+      if (manager.list().find(item => item.id === row.id) !== row || row.runId !== runId || !liveConsole(row)) return "unknown";
+      return observed;
     } catch { return "unknown"; }
   };
   app.get("/api/ytasks/consoles/:id/occupancy", route(async req => {
