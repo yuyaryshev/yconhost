@@ -235,7 +235,10 @@ function BoardTime({ task, now }: { task: TaskRow; now: number }) {
   return <time dateTime={task.updatedAt} title={fullTime(task.updatedAt)}>{time(task.updatedAt)}</time>;
 }
 
-export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOpen: (id: number) => void; onConsole: (id: string) => void }) {
+export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true }: {
+  dialog: Store; onOpen: (id: number) => void; onConsole: (id: string) => void; groupByAssignee?: boolean;
+}) {
+  const columnCount = groupByAssignee ? 5 : 6;
   const open = dialog.useState("open");
   const [q, setQ] = useState(""); const [debounced, setDebounced] = useState("");
   const [project, setProject] = useState(""); const [status, setStatus] = useState(""); const [assigneeId, setAssignee] = useState("");
@@ -308,18 +311,26 @@ export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOp
     {data ? <>
       {acceptance.error ? <p className="form-error" role="alert">{acceptance.error}</p> : null}
       {draftAction.error ? <p className="form-error" role="alert">{draftAction.error}</p> : null}
-      <div className="ytasks-table-scroll"><table className="ytasks-table"><thead><tr><th>Задача</th><th>Постановщик</th><th>Исполнитель</th><th>Статус</th><th>Время</th><th>Действия</th></tr></thead>
+      <div className="ytasks-table-scroll"><table className="ytasks-table"><thead><tr>
+        <th>Задача</th><th>Постановщик</th>
+        {!groupByAssignee ? <th className="ytasks-assignee-column">Исполнитель</th> : null}
+        <th>Статус</th><th>Время</th><th>Действия</th>
+      </tr></thead>
         {boardGroups.map(([type, label]) => {
           const rows = data.tasks.filter(row => row.type === type);
           const hidden = collapsed.includes(type);
-          return <tbody key={type}><tr className="ytasks-group"><th colSpan={6} scope="rowgroup"><button aria-expanded={!hidden} onClick={() => setCollapsed(current => hidden ? current.filter(value => value !== type) : [...current, type])}>{hidden ? "›" : "⌄"} {label} <small>({rows.length})</small></button></th></tr>
-            {!hidden ? Array.from(byAssignee(rows), ([key, group]) => <React.Fragment key={key}>
-              <tr className="ytasks-assignee"><th colSpan={6}>{group[0].assignee.name} <small>({group.length})</small></th></tr>
+          const groups = groupByAssignee ? byAssignee(rows) : new Map([["all", rows]]);
+          return <tbody key={type}><tr className="ytasks-group"><th colSpan={columnCount} scope="rowgroup"><button aria-expanded={!hidden} onClick={() => setCollapsed(current => hidden ? current.filter(value => value !== type) : [...current, type])}>{hidden ? "›" : "⌄"} {label} <small>({rows.length})</small></button></th></tr>
+            {!hidden ? Array.from(groups, ([key, group]) => <React.Fragment key={key}>
+              {groupByAssignee ? <tr className="ytasks-assignee"><th colSpan={columnCount}>
+                <ActorLink actor={group[0].assignee} onConsole={onConsole} /> <small>({group.length})</small>
+              </th></tr> : null}
               {group.map(task => {
                 const deadline = acceptance.deadlines[task.id];
                 return <tr key={task.id} data-task-id={task.id} data-status={task.status}>
                   <td><button className="ytasks-title-link" onClick={() => onOpen(task.id)}><span>#{task.id}</span>{task.title}</button></td>
-                  <td>{task.reporter.name}</td><td><ActorLink actor={task.assignee} onConsole={onConsole} /></td>
+                  <td>{task.reporter.name}</td>
+                  {!groupByAssignee ? <td><ActorLink actor={task.assignee} onConsole={onConsole} /></td> : null}
                   <td><Status task={task} /></td><td><BoardTime task={task} now={now} /></td>
                   <td>{canAccept(task) ? <button className="secondary-button ytasks-quick-accept" disabled={deadline === 0 || !!error && deadline === undefined}
                     title={deadline ? "Отменить отложенную приёмку" : "Принять через 15 секунд"} onClick={() => acceptance.toggle(task)}>

@@ -72,9 +72,9 @@
 .ytasks-table td, .ytasks-table th { text-align: left; padding: 6px 9px; border-block-end: 1px solid var(--border); overflow-wrap: anywhere; }
 .ytasks-table thead th { background: var(--surface-bg); }
 .ytasks-table thead th:nth-child(2) { width: 14%; }
-.ytasks-table thead th:nth-child(3) { width: 17%; }
-.ytasks-table thead th:nth-child(4) { width: 14%; }
-.ytasks-table thead th:nth-child(5) { width: 194px; }
+.ytasks-table .ytasks-assignee-column { width: 17%; }
+.ytasks-table thead th:nth-last-child(3) { width: 14%; }
+.ytasks-table thead th:nth-last-child(2) { width: 194px; }
 .ytasks-table thead th:last-child { width: 168px; }
 .ytasks-done-mode { width: 208px; max-width: 100%; cursor: pointer; }
 .ytasks-done-mode:not([data-mode="hide"]) { border-color: var(--success); }
