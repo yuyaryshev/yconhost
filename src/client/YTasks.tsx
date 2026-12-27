@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
-import { acceptanceDelay, byAssignee, canAccept, doneLabel, duration, nextMode, scheduleAcceptance, type DoneMode } from "./ytasksBoard.js";
+import { acceptanceDelay, boardStart, byAssignee, canAccept, doneLabel, duration, nextMode, scheduleAcceptance, type DoneMode } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
 type Store = ReturnType<typeof useDialogStore>;
@@ -199,7 +199,7 @@ const boardDate = new Intl.DateTimeFormat("ru", { day: "2-digit", month: "2-digi
 function BoardTime({ task, now }: { task: TaskRow; now: number }) {
   if (task.status === "queued") return <>Создана <time dateTime={task.createdAt}>{boardDate.format(Date.parse(task.createdAt))}</time></>;
   if (task.status === "running" && task.startedAt) return <>
-    В работе с <time dateTime={task.startedAt}>{boardDate.format(Date.parse(task.startedAt))}</time>{" "}
+    В работе с <time dateTime={task.startedAt} title={fullTime(task.startedAt)}>{boardStart(task.startedAt, now)}</time>{" "}
     <strong className="ytasks-duration">{duration(task.startedAt, now)}</strong>
   </>;
   return <time dateTime={task.updatedAt} title={fullTime(task.updatedAt)}>{time(task.updatedAt)}</time>;

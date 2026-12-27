@@ -19,6 +19,15 @@ export function byAssignee(rows: TaskRow[]) {
   return groups;
 }
 
+const startDay = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long" });
+const startTime = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" });
+
+export function boardStart(startedAt: string, now: number) {
+  const start = new Date(startedAt);
+  const today = start.toDateString() === new Date(now).toDateString();
+  return today ? startTime.format(start) : `${startDay.format(start)} ${startTime.format(start)}`;
+}
+
 export function duration(startedAt: string, now: number) {
   const minutes = Math.floor(Math.max(0, now - Date.parse(startedAt)) / 60_000);
   return [Math.floor(minutes / 60), minutes % 60].map(value => String(value).padStart(2, "0")).join(":");

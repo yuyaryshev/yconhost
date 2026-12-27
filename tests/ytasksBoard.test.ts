@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { byAssignee, canAccept, duration, nextMode, scheduleAcceptance } from "../src/client/ytasksBoard.js";
+import { boardStart, byAssignee, canAccept, duration, nextMode, scheduleAcceptance } from "../src/client/ytasksBoard.js";
 import type { TaskRow } from "../src/shared/ytasks.js";
 
 const row = (id: number, project: string, name: string, classLikeId?: string) => ({
@@ -45,6 +45,15 @@ it("separates same-named Lite modules by project and does not expose ordinary ac
   expect(canAccept(ordinary)).toBe(true);
   expect(canAccept({ ...ordinary, allowedActions: ["message"] })).toBe(false);
   expect(canAccept({ ...ordinary, status: "running" })).toBe(false);
+});
+
+it("adds the Russian day and month only after local midnight, including across years", () => {
+  const start = new Date(2026, 11, 12, 9, 30).toISOString();
+  expect(boardStart(start, +new Date(2026, 11, 12, 23, 59))).toBe("09:30");
+  expect(boardStart(start, +new Date(2026, 11, 13))).toBe("12 декабря 09:30");
+  expect(boardStart(start, +new Date(2027, 11, 12))).toBe("12 декабря 09:30");
+  const lastMinute = new Date(2026, 11, 31, 23, 59).toISOString();
+  expect(boardStart(lastMinute, +new Date(2027, 0, 1))).toBe("31 декабря 23:59");
 });
 
 it("counts whole minutes from the attempt start, without wrapping after 24 hours", () => {
