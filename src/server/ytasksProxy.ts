@@ -29,7 +29,7 @@ export function installYTasksProxy(app: Express, config = configuredProxy()): vo
     } catch { res.status(503).json({ error: "ChatGPT browser unavailable" }); }
   });
   app.get("/api/ytasks/status", (_req, res) => res.json({ enabled: Boolean(config) }));
-  for (const operation of ["read", "act", "blocked-by"] as const) {
+  for (const operation of ["read", "act", "blocked-by", "confirm", "pause-auto-confirm"] as const) {
     app.post(`/api/ytasks/${operation}`, async (req, res) => {
       const fail = (status: number, code: string, message: string) => res.status(status).json({ error: { code, message } });
       const origin = `${req.protocol}://${req.get("host")}`;

@@ -38,6 +38,16 @@ export function canAccept(task: TaskRow) {
   return task.type === "ordinary" && task.status === "review" && task.allowedActions.includes("accept");
 }
 
+export const autoConfirmDelay = 90_000;
+
+export function draftControls(task: TaskRow) {
+  if (task.type !== "ordinary" || task.status !== "draft") return;
+  const deadline = task.autoConfirmAt ? Date.parse(task.autoConfirmAt) : undefined;
+  const confirm = task.allowedActions.includes("confirm");
+  const pause = Number.isFinite(deadline) && task.allowedActions.includes("pauseAutoConfirm");
+  if (confirm || pause) return { confirm, pause, deadline };
+}
+
 export const acceptanceDelay = 15_000;
 
 export function scheduleAcceptance(send: () => void) {

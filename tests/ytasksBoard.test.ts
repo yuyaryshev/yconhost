@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { boardStart, byAssignee, canAccept, duration, nextMode, scheduleAcceptance } from "../src/client/ytasksBoard.js";
+import { boardStart, byAssignee, canAccept, draftControls, duration, nextMode, scheduleAcceptance } from "../src/client/ytasksBoard.js";
 import type { TaskRow } from "../src/shared/ytasks.js";
 
 const row = (id: number, project: string, name: string, classLikeId?: string) => ({
@@ -12,6 +12,18 @@ it("cycles only the three server-side done modes", () => {
   expect(nextMode("hide")).toBe("recent");
   expect(nextMode("recent")).toBe("all");
   expect(nextMode("all")).toBe("hide");
+});
+
+it("only offers authorized draft commands and never pauses an already paused timer", () => {
+  const start = "2026-12-27T12:01:30Z";
+  const task = { ...row(1, "A", "agent"), status: "draft", autoConfirmAt: start, allowedActions: ["confirm", "pauseAutoConfirm"] };
+  expect(draftControls(task)).toEqual({ confirm: true, pause: true, deadline: Date.parse(start) });
+  expect(draftControls({ ...task, autoConfirmAt: null })).toMatchObject({ confirm: true, pause: false });
+  expect(draftControls({ ...task, allowedActions: ["confirm"] })).toMatchObject({ confirm: true, pause: false });
+  expect(draftControls({ ...task, allowedActions: ["message", "cancel"] })).toBeUndefined();
+  expect(draftControls({ ...task, type: "lite" })).toBeUndefined();
+  expect(draftControls({ ...task, status: "queued" })).toBeUndefined();
+  expect(canAccept(task)).toBe(false);
 });
 
 it("cancels one review at 14999 ms and sends the other exactly once at 15000 ms", () => {

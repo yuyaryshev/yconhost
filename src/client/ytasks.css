@@ -46,6 +46,7 @@
 .ytasks-status[data-status="waiting"], .ytasks-status[data-status="queued"] { color: var(--warning); }
 .ytasks-status[data-status="blocked"], .ytasks-status[data-status="cancelled"] { color: var(--danger); }
 .ytasks-status[data-status="done"] { color: var(--success); }
+.ytasks-status[data-status="draft"] { color: var(--text); }
 
 .dialog.ytasks-dialog {
   border: 1px solid var(--border-strong);
@@ -74,7 +75,7 @@
 .ytasks-table thead th:nth-child(3) { width: 17%; }
 .ytasks-table thead th:nth-child(4) { width: 14%; }
 .ytasks-table thead th:nth-child(5) { width: 194px; }
-.ytasks-table thead th:last-child { width: 118px; }
+.ytasks-table thead th:last-child { width: 168px; }
 .ytasks-done-mode { width: 208px; max-width: 100%; cursor: pointer; }
 .ytasks-done-mode:not([data-mode="hide"]) { border-color: var(--success); }
 .ytasks-assignee th { background: var(--surface-bg-hover); padding: 4px 18px; font-weight: 600; }
@@ -92,6 +93,18 @@
 }
 .ytasks-quick-accept:disabled { opacity: .7; cursor: default; }
 .ytasks-quick-accept:hover { background: var(--surface-bg-hover); }
+.ytasks-draft-bar, .ytasks-draft-actions { display: flex; gap: 6px; align-items: center; }
+.ytasks-draft-bar { flex-wrap: wrap; gap: 12px; }
+.ytasks-draft-time { color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ytasks-draft-actions .ytasks-confirm { width: 112px; white-space: nowrap; }
+.ytasks-draft-actions .ytasks-pause-confirm {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-color: var(--danger);
+  color: var(--danger);
+  font-size: 20px;
+}
 .ytasks-accept-fill {
   position: absolute;
   z-index: -1;

@@ -2,26 +2,30 @@ import React, { useEffect, useRef, useState } from "react";
 import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
-import { acceptanceDelay, boardStart, byAssignee, canAccept, doneLabel, duration, nextMode, scheduleAcceptance, type DoneMode } from "./ytasksBoard.js";
+import { acceptanceDelay, autoConfirmDelay, boardStart, byAssignee, canAccept, doneLabel, draftControls, duration, nextMode, scheduleAcceptance, type DoneMode } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
 type Store = ReturnType<typeof useDialogStore>;
 type Payload = Record<string, unknown>;
+type DraftVerb = "confirm" | "pause-auto-confirm";
+type WriteVerb = "act" | "blocked-by" | DraftVerb;
 const boardGroups = [["ordinary", "Codexes"], ["lite", "Symcode Lite"]] as const;
-const statuses: Record<string, string> = { queued: "\u25f7", running: "\u25d4", waiting: "?", review: "\u25c7", done: "\u2713", cancelled: "\u00d7", blocked: "!" };
+const statuses: Record<string, string> = { draft: "\u270e", queued: "\u25f7", running: "\u25d4", waiting: "?", review: "\u25c7", done: "\u2713", cancelled: "\u00d7", blocked: "!" };
 const occupancyLabels: Record<TaskOccupancy, string> = { sleeping: "Спит", free: "Свободен", busy: "Занят", draft: "Draft", unknown: "Занятость неизвестна" };
 const actionNames: Record<string, string> = { claim: "Взять задачу", progress: "Обновить прогресс", submit: "Сдать результат", accept: "Принять", return: "Вернуть на доработку", cancel: "Отменить задачу" };
 const blockNames: Record<string, string> = { Question: "Ждать ответа", AnotherTask: "Ждать задачу", Time: "Ждать до даты" };
 const historyNames: Record<string, string> = { ...actionNames, message: "Сообщение", resumed: "Работа возобновлена", create: "Создание" };
 
 function historyName(event: TaskEvent) {
+  if (event.kind === "confirm") return event.data.automatic ? "Подтверждено автоматически" : "Подтверждено вручную";
+  if (event.kind === "pauseAutoConfirm") return "Автоподтверждение приостановлено";
   if (event.kind !== "blockedBy") return historyNames[event.kind] ?? event.kind;
   const reason = event.data.reason;
   return reason === "ClearWait" ? "Ожидание снято" : blockNames[String(reason)] ?? "Ожидание";
 }
 const textActions = new Set(["submit", "cancel", "Question", "progress"]);
 
-async function invoke<T>(verb: "read" | "act" | "blocked-by", body: Payload, signal?: AbortSignal): Promise<T> {
+async function invoke<T>(verb: "read" | WriteVerb, body: Payload, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/ytasks/${verb}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error?.message || (typeof value.error === "string" ? value.error : `YTasks: HTTP ${response.status}`));
@@ -54,7 +58,7 @@ function useAction() {
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   const attempt = useRef<{ payload: string; id: string } | undefined>(undefined);
-  async function send<T = TaskDetail>(payload: Payload, verb: "act" | "blocked-by" = "act"): Promise<T | undefined> {
+  async function send<T = TaskDetail>(payload: Payload, verb: WriteVerb = "act"): Promise<T | undefined> {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); setError("");
     const key = JSON.stringify([verb, payload]);
@@ -138,7 +142,7 @@ function ChatFields({ value, change }: { value: ChatDestination; change: (target
 
 function ChatLink({ chat }: { chat: NonNullable<TaskRow["chatgpt"]> }) {
   const url = chat.conversationUrl || chat.chatUrl;
-  const labels: Record<string, string> = { queued: "В очереди", accepted: "Отправлено", done: "Ответ получен", failed: "Ошибка отправки", unconfirmed: "Не подтверждено", cancelled: "Отменено" };
+  const labels: Record<string, string> = { draft: "Черновик", queued: "В очереди", accepted: "Отправлено", done: "Ответ получен", failed: "Ошибка отправки", unconfirmed: "Не подтверждено", cancelled: "Отменено" };
   return <div className="ytasks-lite">
     <span>ChatGPT: {labels[chat.state] ?? chat.state}</span>
     {chatAddress(url) ? <a href={url} target="_blank" rel="noopener noreferrer">Открыть чат</a> : null}
@@ -190,13 +194,39 @@ function useBoardAcceptance(tasks: TaskRow[] | undefined, refresh: () => void) {
   return { deadlines, toggle, error };
 }
 
-function AcceptanceProgress({ deadline }: { deadline: number }) {
-  const [delay] = useState(() => Math.min(0, deadline - performance.now() - acceptanceDelay));
-  return <span aria-hidden="true" className="ytasks-accept-fill" style={{ animationDuration: acceptanceDelay + "ms", animationDelay: delay + "ms" }} />;
+function TimedFill({ remaining, period }: { remaining: number; period: number }) {
+  const [delay] = useState(() => Math.min(0, remaining - period));
+  return <span aria-hidden="true" className="ytasks-accept-fill" style={{ animationDuration: period + "ms", animationDelay: delay + "ms" }} />;
+}
+
+function draftTiming(task: TaskRow) {
+  return task.autoConfirmAt ? "Автоподтверждение в " + new Date(task.autoConfirmAt).toLocaleTimeString("ru") : "Автоподтверждение на паузе";
+}
+
+function DraftActions({ task, action, refresh }: {
+  task: TaskRow; action: ReturnType<typeof useAction>; refresh: (result?: TaskDetail) => void;
+}) {
+  const controls = draftControls(task);
+  if (!controls) return null;
+  async function send(verb: DraftVerb) {
+    if (action.busy) return;
+    const result = await action.send({ taskId: task.id, expectedRevision: task.revision }, verb);
+    refresh(result);
+  }
+  return <div className="ytasks-draft-actions">
+    {controls.confirm ? <button type="button" className="secondary-button ytasks-quick-accept ytasks-confirm" disabled={action.busy}
+      title="Подтвердить сейчас" onClick={() => void send("confirm")}>
+      {controls.deadline ? <TimedFill key={controls.deadline} period={autoConfirmDelay} remaining={controls.deadline - Date.now()} /> : null}
+      Подтвердить
+    </button> : null}
+    {controls.pause ? <button type="button" className="icon-button ytasks-pause-confirm" disabled={action.busy}
+      aria-label="Приостановить автоподтверждение" title="Приостановить автоподтверждение" onClick={() => void send("pause-auto-confirm")}>&times;</button> : null}
+  </div>;
 }
 
 const boardDate = new Intl.DateTimeFormat("ru", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 function BoardTime({ task, now }: { task: TaskRow; now: number }) {
+  if (task.status === "draft") return <span className="ytasks-draft-time">{draftTiming(task)}</span>;
   if (task.status === "queued") return <>Создана <time dateTime={task.createdAt}>{boardDate.format(Date.parse(task.createdAt))}</time></>;
   if (task.status === "running" && task.startedAt) return <>
     В работе с <time dateTime={task.startedAt} title={fullTime(task.startedAt)}>{boardStart(task.startedAt, now)}</time>{" "}
@@ -220,6 +250,7 @@ export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOp
   useEffect(() => { const timer = setTimeout(() => { setOffset(0); setDebounced(q.trim()); }, 220); return () => clearTimeout(timer); }, [q]);
   const { data, error } = useRead<TaskBoard>(open && !showInbox ? { view: "board", doneMode, offset, limit: 50, ...(debounced ? { q: debounced } : {}), ...(project ? { project } : {}), ...(status ? { status } : {}), ...(assigneeId ? { assigneeId } : {}) } : null, version, 1800, true);
   const acceptance = useBoardAcceptance(data?.tasks, () => setVersion(v => v + 1));
+  const draftAction = useAction();
   const now = Date.now();
   useEffect(() => {
     if (data && data.offset === offset && offset > 0 && offset >= data.total) setOffset(Math.max(0, offset - data.limit));
@@ -276,6 +307,7 @@ export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOp
     {error ? <p className="form-error" role="alert">{error}</p> : !data ? <p role="status">Загрузка...</p> : null}
     {data ? <>
       {acceptance.error ? <p className="form-error" role="alert">{acceptance.error}</p> : null}
+      {draftAction.error ? <p className="form-error" role="alert">{draftAction.error}</p> : null}
       <div className="ytasks-table-scroll"><table className="ytasks-table"><thead><tr><th>Задача</th><th>Постановщик</th><th>Исполнитель</th><th>Статус</th><th>Время</th><th>Действия</th></tr></thead>
         {boardGroups.map(([type, label]) => {
           const rows = data.tasks.filter(row => row.type === type);
@@ -291,9 +323,11 @@ export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOp
                   <td><Status task={task} /></td><td><BoardTime task={task} now={now} /></td>
                   <td>{canAccept(task) ? <button className="secondary-button ytasks-quick-accept" disabled={deadline === 0 || !!error && deadline === undefined}
                     title={deadline ? "Отменить отложенную приёмку" : "Принять через 15 секунд"} onClick={() => acceptance.toggle(task)}>
-                    {deadline ? <AcceptanceProgress deadline={deadline} /> : null}
+                    {deadline ? <TimedFill key={deadline} period={acceptanceDelay} remaining={deadline - performance.now()} /> : null}
                     {deadline === 0 ? "Принимаю…" : deadline ? "Отменить" : "Принять"}
-                  </button> : null}</td>
+                  </button> : null}
+                    {!error && task.status === "draft" ? <DraftActions task={task} action={draftAction} refresh={() => setVersion(v => v + 1)} /> : null}
+                  </td>
                 </tr>;
               })}
             </React.Fragment>) : null}
@@ -386,6 +420,13 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     {read.error ? <p role="alert" className="form-error">{read.error}</p> : !task ? <p role="status">Загрузка...</p> : null}
     {task && detail ? <>
       {reviewActions("top")}
+      {task.status === "draft" ? <div className="ytasks-draft-bar">
+        {enabled ? <DraftActions task={task} action={action} refresh={result => {
+          if (result) setUpdated(result);
+          setVersion(v => v + 1);
+        }} /> : null}
+        <span className="ytasks-draft-time">{draftTiming(task)}</span>
+      </div> : null}
       {task.chatgpt ? <ChatLink chat={task.chatgpt} /> : null}
       <dl className="ytasks-facts"><div><dt>Проект</dt><dd>{task.project || "—"}</dd></div><div><dt>Постановщик</dt><dd>{task.reporter.name}</dd></div><div><dt>Исполнитель</dt><dd><ActorLink actor={task.assignee} onConsole={onConsole} /></dd></div></dl>
       {task.phase || link ? <div className="ytasks-lite">{task.phase ? <span>{task.phase}</span> : null}{link ? <a href={link} target="_blank" rel="noopener noreferrer">Открыть в Symcode Lite</a> : null}</div> : null}

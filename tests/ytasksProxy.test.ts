@@ -65,3 +65,26 @@ it("closes the upstream updates poll when its HTTP client disconnects", async ()
   await closed;
   expect(response.writableEnded).toBe(false);
 });
+
+it.each(["confirm", "pause-auto-confirm"])("forwards %s unchanged and never retries a stale draft", async verb => {
+  const upstream = express().use(express.json());
+  const endpoint = "/api/ytasks/" + verb;
+  const received: unknown[] = [];
+  upstream.post(endpoint, (req, res) => {
+    received.push(req.body);
+    res.status(409).json({ error: { code: "STALE" } });
+  });
+  const proxy = express().use(express.json());
+  installYTasksProxy(proxy, config(await listen(upstream)));
+  const origin = await listen(proxy);
+  const payload = { requestId: "draft-test", taskId: 35, expectedRevision: 2 };
+  const send = (site: string) => fetch(origin + endpoint, {
+    method: "POST", headers: { origin, "sec-fetch-site": site, "content-type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  expect((await send("cross-site")).status).toBe(403);
+  const response = await send("same-origin");
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: { code: "STALE" } });
+  expect(received).toEqual([payload]);
+});
