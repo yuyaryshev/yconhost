@@ -1,3 +1,5 @@
+import type { ChatDestination } from "./chatgpt.js";
+
 export type TaskActor = { id: string; name: string; consoleId: string | null };
 export type TaskStep = { title: string; done: boolean };
 export type TaskBlock = { reason: "Question"; text: string } | { reason: "AnotherTask"; dependsOn: number } | { reason: "Time"; until: string };
@@ -9,6 +11,7 @@ export type TaskRow = {
   createdAt: string; updatedAt: string; progress: TaskProgress | null; result: string | null;
   phase: string | null; url: string | null; allowedActions: string[];
   blockedBy: TaskBlock | null; allowedBlockReasons: BlockReason[];
+  chatgpt?: ChatDestination & { state: string; conversationUrl?: string; detail?: string };
 };
 export type TaskMessage = { id: number; author: TaskActor; kind: string; text: string; createdAt: string };
 export type TaskEvent = { id: number; kind: string; actor: TaskActor; taskId: number; requestId: string; createdAt: string; data: Record<string, unknown> };

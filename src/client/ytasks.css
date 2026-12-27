@@ -86,6 +86,10 @@
 .ytasks-create { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
 .ytasks-create-description, .ytasks-create .dialog-actions { grid-column: 1 / -1; }
 .ytasks-create label, .ytasks-action label { min-width: 0; }
+.ytasks-chat-fields { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.ytasks-chat-fields input { width: 100%; min-width: 0; }
+.ytasks-chat-fields small, .ytasks-create .form-error { grid-column: 1 / -1; }
+.ytasks-lite { flex-wrap: wrap; overflow-wrap: anywhere; }
 
 .ytasks-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
 .ytasks-facts > div:not(:first-child) { border-left: 1px solid var(--border); padding-left: 12px; }
@@ -143,5 +147,5 @@
   .ytasks-recent { grid-column: 1; }
   .ytasks-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ytasks-filters > :first-child, .ytasks-create { grid-column: 1 / -1; }
-  .ytasks-create { grid-template-columns: minmax(0, 1fr); }
+  .ytasks-create, .ytasks-chat-fields { grid-template-columns: minmax(0, 1fr); }
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
+import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
 type Store = ReturnType<typeof useDialogStore>;
 type Payload = Record<string, unknown>;
@@ -106,6 +107,44 @@ export function YTasksRecent({ consoleId, occupancy = "unknown", onOpen }: { con
   </section>;
 }
 
+function ChatFields({ value, change }: { value: ChatDestination; change: (target: ChatDestination) => void }) {
+  const [targets, setTargets] = useState<ChatTargets>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void invoke<ChatTargets>("read", { view: "chatgpt" }, controller.signal)
+      .then(setTargets).catch(() => { if (!controller.signal.aborted) setError("Список ChatGPT недоступен. Можно указать адрес вручную."); });
+    return () => controller.abort();
+  }, []);
+  const existing = value.mode === "existing";
+  const projectUrl = value.projectUrl;
+  return <div className="ytasks-chat-fields">
+    <label>Чат ChatGPT<select value={value.mode} onChange={event => change({ mode: event.target.value === "new" ? "new" : "existing", projectUrl })}>
+      <option value="new">Новый чат</option><option value="existing">Существующий чат</option>
+    </select></label>
+    <label>Проект ChatGPT<input type="url" placeholder="Без проекта" list="ytasks-gpt-projects" value={projectUrl ?? ""}
+      onChange={event => change({ ...value, projectUrl: event.target.value.trim() || undefined })} /></label>
+    <datalist id="ytasks-gpt-projects">{targets?.projects.map(item => <option key={item.url} value={item.url}>{item.title}</option>)}</datalist>
+    {existing ? <>
+      <label>Адрес чата<input required type="url" placeholder="https://chatgpt.com/c/…" list="ytasks-gpt-chats" value={value.chatUrl ?? ""}
+        onChange={event => change({ ...value, chatUrl: event.target.value.trim() })} /></label>
+      <datalist id="ytasks-gpt-chats">{targets?.chats.filter(item => !projectUrl || !item.projectUrl || projectUrl === item.projectUrl)
+        .map(item => <option key={item.url} value={item.url}>{item.title}</option>)}</datalist>
+    </> : null}
+    {error ? <small>{error}</small> : null}
+  </div>;
+}
+
+function ChatLink({ chat }: { chat: NonNullable<TaskRow["chatgpt"]> }) {
+  const url = chat.conversationUrl || chat.chatUrl;
+  const labels: Record<string, string> = { queued: "В очереди", accepted: "Отправлено", done: "Ответ получен", failed: "Ошибка отправки", unconfirmed: "Не подтверждено", cancelled: "Отменено" };
+  return <div className="ytasks-lite">
+    <span>ChatGPT: {labels[chat.state] ?? chat.state}</span>
+    {chatAddress(url) ? <a href={url} target="_blank" rel="noopener noreferrer">Открыть чат</a> : null}
+    {chat.detail ? <span>{chat.detail}</span> : null}
+  </div>;
+}
+
 export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOpen: (id: number) => void; onConsole: (id: string) => void }) {
   const open = dialog.useState("open");
   const [q, setQ] = useState(""); const [debounced, setDebounced] = useState("");
@@ -114,6 +153,8 @@ export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOp
   const [creating, setCreating] = useState(false); const [version, setVersion] = useState(0);
   const [showInbox, setShowInbox] = useState(false); const [inboxOffset, setInboxOffset] = useState(0);
   const [title, setTitle] = useState(""); const [description, setDescription] = useState(""); const [newProject, setNewProject] = useState(""); const [assignee, setNewAssignee] = useState("owner");
+  const [chat, setChat] = useState<ChatDestination>({ mode: "new" });
+  const chatError = assignee === "chatgpt" ? destinationError(chat) : undefined;
   const action = useAction();
   useEffect(() => { const timer = setTimeout(() => { setOffset(0); setDebounced(q.trim()); }, 220); return () => clearTimeout(timer); }, [q]);
   const { data, error } = useRead<TaskBoard>(open && !showInbox ? { view: "board", offset, limit: 50, ...(debounced ? { q: debounced } : {}), ...(project ? { project } : {}), ...(status ? { status } : {}), ...(assigneeId ? { assigneeId } : {}) } : null, version);
@@ -138,17 +179,21 @@ export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOp
       {data?.allowedActions.includes("create") ? <button className="secondary-button ytasks-accent" onClick={() => { action.clearError(); setCreating(value => !value); }}>+ Новая задача</button> : null}
     </div>
     {creating && data?.allowedActions.includes("create") ? <form className="ytasks-create" aria-label="Новая задача" onSubmit={event => {
-      event.preventDefault(); if (!title.trim() || !assignee) return;
-      void action.send({ action: "create", title: title.trim(), description, ...(newProject.trim() ? { project: newProject.trim() } : {}), assigneeId: assignee }).then(result => {
+      event.preventDefault(); if (!title.trim() || !assignee || chatError) return;
+      void action.send({ action: "create", title: title.trim(), description, ...(newProject.trim() ? { project: newProject.trim() } : {}), assigneeId: assignee, ...(assignee === "chatgpt" ? { chatgpt: chat } : {}) }).then(result => {
         if (!result) return;
+        setChat({ mode: "new" });
+        if (assignee === "chatgpt") setNewAssignee("owner");
         setCreating(false); setTitle(""); setDescription(""); setNewProject(""); setVersion(value => value + 1); onOpen(result.task.id);
       });
     }}>
       <label>Название<input value={title} onChange={event => setTitle(event.target.value)} required /></label>
       <label>Проект<input value={newProject} onChange={event => setNewProject(event.target.value)} /></label>
       <label>Исполнитель<select value={assignee} onChange={event => setNewAssignee(event.target.value)} required>{data.actors.filter(actor => actor.id !== "symcode_lite").map(actor => <option key={actor.id} value={actor.id}>{actor.name}</option>)}</select></label>
+      {open && assignee === "chatgpt" ? <ChatFields value={chat} change={setChat} /> : null}
       <label className="ytasks-create-description">Описание<textarea rows={2} value={description} onChange={event => setDescription(event.target.value)} /></label>
-      <div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setCreating(false)}>Отмена</button><button className="primary-button" disabled={action.busy}>Создать</button></div>
+      {chatError ? <p className="form-error">{chatError}</p> : null}
+      <div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setCreating(false)}>Отмена</button><button className="primary-button" disabled={action.busy || !!chatError}>Создать</button></div>
       {action.error ? <p role="alert" className="form-error">{action.error}</p> : null}
     </form> : null}
     {error ? <p className="form-error" role="alert">{error}</p> : !data ? <p role="status">Загрузка...</p> : null}
@@ -248,6 +293,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     {read.error ? <p role="alert" className="form-error">{read.error}</p> : !task ? <p role="status">Загрузка...</p> : null}
     {task && detail ? <>
       {reviewActions("top")}
+      {task.chatgpt ? <ChatLink chat={task.chatgpt} /> : null}
       <dl className="ytasks-facts"><div><dt>Проект</dt><dd>{task.project || "—"}</dd></div><div><dt>Постановщик</dt><dd>{task.reporter.name}</dd></div><div><dt>Исполнитель</dt><dd><ActorLink actor={task.assignee} onConsole={onConsole} /></dd></div></dl>
       {task.phase || link ? <div className="ytasks-lite">{task.phase ? <span>{task.phase}</span> : null}{link ? <a href={link} target="_blank" rel="noopener noreferrer">Открыть в Symcode Lite</a> : null}</div> : null}
       <section className="ytasks-section"><h3>Описание</h3><p>{task.description || "—"}</p></section>
