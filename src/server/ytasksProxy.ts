@@ -4,16 +4,17 @@ import { ChatBrowser } from "./chatgptBrowser.js";
 
 export type YTasksProxyConfig = { url: string; tokenFile: string; browser?: ChatBrowser };
 
-export function ytasksRequest(config: YTasksProxyConfig, path: string, body?: unknown) {
+export function ytasksRequest(config: YTasksProxyConfig, path: string, body?: unknown, signal?: AbortSignal) {
   const url = new URL(config.url);
   if (url.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(url.hostname) || url.username || url.password) throw new Error("Expected loopback YTasks URL");
   const token = fs.readFileSync(config.tokenFile, "utf8").trim();
   if (!token) throw new Error("Missing YTasks bearer");
   const wait = path === "/api/ytasks/act" && (body as { action?: unknown } | undefined)?.action === "wait";
-  const targets = path === "/api/ytasks/read" && (body as { view?: unknown } | undefined)?.view === "chatgpt";
+  const view = path === "/api/ytasks/read" ? (body as { view?: unknown } | undefined)?.view : undefined;
+  const timeout = AbortSignal.timeout(view === "updates" ? 65000 : wait || view === "chatgpt" ? 8000 : 5000);
   return fetch(new URL(path, url), {
     method: body === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(wait || targets ? 8000 : 5000)
+    body: JSON.stringify(body), redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout
   });
 }
 
@@ -36,11 +37,18 @@ export function installYTasksProxy(app: Express, config = configuredProxy()): vo
         fail(403, "same_origin_required", "YTasks requires the local YConsole browser origin"); return;
       }
       if (!config) { fail(503, "not_configured", "YTasks is not configured in YConsole"); return; }
+      if (res.destroyed) return;
+      const poll = operation === "read" && req.body?.view === "updates" ? new AbortController() : undefined;
+      const cancel = () => poll?.abort();
+      if (poll) res.once("close", cancel);
       try {
-        const response = await ytasksRequest(config, `/api/ytasks/${operation}`, req.body ?? {});
-        res.status(response.status).json(await response.json());
+        const response = await ytasksRequest(config, `/api/ytasks/${operation}`, req.body ?? {}, poll?.signal);
+        const result = await response.json();
+        if (!res.destroyed) res.status(response.status).json(result);
       } catch {
-        fail(503, "ytasks_unavailable", "YTasks is unavailable; the result of a submitted action may be unknown");
+        if (!res.destroyed) fail(503, "ytasks_unavailable", "YTasks is unavailable; the result of a submitted action may be unknown");
+      } finally {
+        if (poll) res.off("close", cancel);
       }
     });
   }
