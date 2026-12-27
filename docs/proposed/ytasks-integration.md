@@ -173,7 +173,33 @@ attemptId совпал с исходным deliveryId. Ручного ввода
 Включение: только HTTP с broker, `YCONHOST_YTASKS_WORK=1`, URL и токен
 прокси. В `<dataDir>/ytasks-work.json` leases содержат только собственные
 временные запуски; consumed общий для обоих путей. Обычные TTL не меняются.
-Сигнал только вида `YTasks. Run node D:/b/Mine/GIT_Work/YTasks/scripts/agent.js <deliveryId> read and follow the instructions.`
+Допустимы ровно две строки `signal` в `/work` (№41). Вместо `<uuid>` подставляется
+точный `deliveryId` этой записи, включая пробуждение с отдельным `wakeId`:
+
+- `YTasks. Use local MCP ytasks_agent_read with deliveryId=<uuid> and follow the instructions.`
+- `YTasks. Run node D:/b/Mine/GIT_Work/YTasks/scripts/agent.js <uuid> read and follow the instructions.`
+
+Формат выбирает YTasks. YConsole проверяет совпадение строки также перед
+вставкой и Enter. Смена формата не создаёт нового ключа дедупликации.
+После попытки записи второй формат автоматически не отправляется.
+
+В YCodex (база e783d55) для уже загруженного потока нужен именно его
+app-server. После настройки MCP вызов `config/mcpServer/reload` без params
+обновляет конфигурацию загруженных потоков этого сервера. Сам по себе
+успех reload не доказывает готовности: проверять `mcpServerStatus/list`
+с `{threadId,serverName}`, `runtimeStatus: "connected"` и инструмент
+`ytasks_agent_read` в `tools`. Для неподтверждённых потоков оставить CLI.
+Не делать общий reload на каждое задание. Новый независимый app-server
+не обновит прежние процессы.
+
+При каждом stdio `tools/call` нативный UUID для сравнения с resume берётся
+из `params._meta.threadId`, а не из окружения или MCP session ID. Это
+не замена проверке прав по deliveryId. Штатный вызов модели добавляет
+также `_meta.sessionId`, но прямой `mcpServer/tool/call` может его не иметь.
+Проверено на отдельном профиле с локальным диагностическим stdio MCP:
+инструмент стал доступен после reload без смены PID и UUID, запрос к
+модели не выполнялся.
+
 Проверяем sourceKey, session_id, фактический resume и отсутствие другого
 известного запуска. Для имени YCodex требуется единственный актуальный UUID
 в session_index.jsonl. Для вставки, Enter и остановки проверяем UUID на экране.
