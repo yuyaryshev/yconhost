@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
+import { acceptanceDelay, byAssignee, canAccept, doneLabel, duration, nextMode, scheduleAcceptance, type DoneMode } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
 type Store = ReturnType<typeof useDialogStore>;
@@ -27,7 +28,7 @@ async function invoke<T>(verb: "read" | "act" | "blocked-by", body: Payload, sig
   return value as T;
 }
 
-function useRead<T>(body: Payload | null, version = 0, period = 1800) {
+function useRead<T>(body: Payload | null, version = 0, period = 1800, keepPrevious = false) {
   const key = body ? JSON.stringify(body) : "";
   const [state, setState] = useState<{ key: string; data?: T; error?: string }>({ key: "" });
   useEffect(() => {
@@ -45,7 +46,7 @@ function useRead<T>(body: Payload | null, version = 0, period = 1800) {
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [key, version, period]);
-  return state.key === key ? state : { key };
+  return state.key === key || keepPrevious && key ? state : { key };
 }
 
 function useAction() {
@@ -145,11 +146,71 @@ function ChatLink({ chat }: { chat: NonNullable<TaskRow["chatgpt"]> }) {
   </div>;
 }
 
+// Keep the clock on the board, independent of row order, visibility and pagination.
+function useBoardAcceptance(tasks: TaskRow[] | undefined, refresh: () => void) {
+  const timers = useRef(new Map<number, ReturnType<typeof scheduleAcceptance>>());
+  const [deadlines, setDeadlines] = useState<Record<number, number>>({});
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const active = timers.current;
+    return () => { active.forEach(timer => timer.cancel()); active.clear(); };
+  }, []);
+  function clear(id: number) {
+    timers.current.get(id)?.cancel();
+    timers.current.delete(id);
+    setDeadlines(current => { const next = { ...current }; delete next[id]; return next; });
+  }
+  useEffect(() => {
+    for (const task of tasks ?? []) {
+      if (!canAccept(task) && timers.current.has(task.id)) clear(task.id);
+    }
+  }, [tasks]);
+  function toggle({ id, revision }: TaskRow) {
+    const pending = timers.current.get(id);
+    if (pending) {
+      if (performance.now() < pending.deadline) clear(id);
+      return;
+    }
+    setError("");
+    const timer = scheduleAcceptance(async () => {
+      setDeadlines(current => ({ ...current, [id]: 0 }));
+      try {
+        // Never accept a different revision of the result the owner reviewed.
+        await invoke("act", { taskId: id, expectedRevision: revision, action: "accept", requestId: crypto.randomUUID() });
+      } catch (reason) {
+        setError("#" + id + ": " + (reason as Error).message);
+      } finally {
+        if (timers.current.get(id) === timer) clear(id);
+        refresh();
+      }
+    });
+    timers.current.set(id, timer);
+    setDeadlines(current => ({ ...current, [id]: timer.deadline }));
+  }
+  return { deadlines, toggle, error };
+}
+
+function AcceptanceProgress({ deadline }: { deadline: number }) {
+  const [delay] = useState(() => Math.min(0, deadline - performance.now() - acceptanceDelay));
+  return <span aria-hidden="true" className="ytasks-accept-fill" style={{ animationDuration: acceptanceDelay + "ms", animationDelay: delay + "ms" }} />;
+}
+
+const boardDate = new Intl.DateTimeFormat("ru", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+function BoardTime({ task, now }: { task: TaskRow; now: number }) {
+  if (task.status === "queued") return <>Создана <time dateTime={task.createdAt}>{boardDate.format(Date.parse(task.createdAt))}</time></>;
+  if (task.status === "running" && task.startedAt) return <>
+    В работе с <time dateTime={task.startedAt}>{boardDate.format(Date.parse(task.startedAt))}</time>{" "}
+    <strong className="ytasks-duration">{duration(task.startedAt, now)}</strong>
+  </>;
+  return <time dateTime={task.updatedAt} title={fullTime(task.updatedAt)}>{time(task.updatedAt)}</time>;
+}
+
 export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOpen: (id: number) => void; onConsole: (id: string) => void }) {
   const open = dialog.useState("open");
   const [q, setQ] = useState(""); const [debounced, setDebounced] = useState("");
   const [project, setProject] = useState(""); const [status, setStatus] = useState(""); const [assigneeId, setAssignee] = useState("");
   const [offset, setOffset] = useState(0); const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [doneMode, setDoneMode] = useState<DoneMode>("hide");
   const [creating, setCreating] = useState(false); const [version, setVersion] = useState(0);
   const [showInbox, setShowInbox] = useState(false); const [inboxOffset, setInboxOffset] = useState(0);
   const [title, setTitle] = useState(""); const [description, setDescription] = useState(""); const [newProject, setNewProject] = useState(""); const [assignee, setNewAssignee] = useState("owner");
@@ -157,14 +218,24 @@ export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOp
   const chatError = assignee === "chatgpt" ? destinationError(chat) : undefined;
   const action = useAction();
   useEffect(() => { const timer = setTimeout(() => { setOffset(0); setDebounced(q.trim()); }, 220); return () => clearTimeout(timer); }, [q]);
-  const { data, error } = useRead<TaskBoard>(open && !showInbox ? { view: "board", offset, limit: 50, ...(debounced ? { q: debounced } : {}), ...(project ? { project } : {}), ...(status ? { status } : {}), ...(assigneeId ? { assigneeId } : {}) } : null, version);
+  const { data, error } = useRead<TaskBoard>(open && !showInbox ? { view: "board", doneMode, offset, limit: 50, ...(debounced ? { q: debounced } : {}), ...(project ? { project } : {}), ...(status ? { status } : {}), ...(assigneeId ? { assigneeId } : {}) } : null, version, 1800, true);
+  const acceptance = useBoardAcceptance(data?.tasks, () => setVersion(v => v + 1));
+  const now = Date.now();
+  useEffect(() => {
+    if (data && data.offset === offset && offset > 0 && offset >= data.total) setOffset(Math.max(0, offset - data.limit));
+  }, [data, offset]);
   const inbox = useRead<TaskInbox>(open && showInbox ? { view: "inbox", limit: 30, offset: inboxOffset } : null, version);
   const [facets, setFacets] = useState<Pick<TaskBoard, "actors" | "projects" | "statuses">>();
   useEffect(() => { if (data) setFacets({ actors: data.actors, projects: data.projects, statuses: data.statuses }); }, [data]);
   const options = data ?? facets;
   const setFilter = (value: string, setter: (value: string) => void) => { setter(value); setOffset(0); };
   return <Dialog store={dialog} className="dialog ytasks-dialog ytasks-board" backdrop={<div className="backdrop" />}>
-    <div className="ytasks-title"><DialogHeading className="dialog-title">YTasks <span>{showInbox ? "Уведомления" : "Все задачи"}</span></DialogHeading><button className="secondary-button" onClick={() => { setShowInbox(value => !value); action.clearError(); }}>{showInbox ? "Все задачи" : "Уведомления"}</button><DialogDismiss className="icon-button" aria-label="Закрыть доску">&times;</DialogDismiss></div>
+    <div className="ytasks-title">
+      <DialogHeading className="dialog-title">YTasks <span>{showInbox ? "Уведомления" : "Все задачи"}</span></DialogHeading>
+      {!showInbox ? <button className="secondary-button ytasks-done-mode" data-mode={doneMode} onClick={() => { setDoneMode(nextMode); setOffset(0); }}>{doneLabel(doneMode)}</button> : null}
+      <button className="secondary-button" onClick={() => { setShowInbox(value => !value); action.clearError(); }}>{showInbox ? "Все задачи" : "Уведомления"}</button>
+      <DialogDismiss className="icon-button" aria-label="Закрыть доску">&times;</DialogDismiss>
+    </div>
     {showInbox ? <>
       {inbox.error || action.error ? <p role="alert" className="form-error">{inbox.error || action.error}</p> : !inbox.data ? <p role="status">Загрузка...</p> : null}
       <ol className="ytasks-notifications">{inbox.data?.items.map(item => <li key={item.id}><button className="ytasks-title-link" onClick={() => onOpen(item.taskId)}><span>#{item.taskId}</span>{item.text}</button><time dateTime={item.createdAt} title={fullTime(item.createdAt)}>{time(item.createdAt)}</time>{item.readAt ? <small>Прочитано</small> : <button className="secondary-button" disabled={action.busy} onClick={() => void action.send<{ ok: true }>({ action: "ack", notificationId: item.id }).then(result => { if (result) setVersion(value => value + 1); })}>Отметить прочитанным</button>}</li>)}</ol>
@@ -198,12 +269,28 @@ export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOp
     </form> : null}
     {error ? <p className="form-error" role="alert">{error}</p> : !data ? <p role="status">Загрузка...</p> : null}
     {data ? <>
-      <div className="ytasks-table-scroll"><table className="ytasks-table"><thead><tr><th>Задача</th><th>Проект</th><th>Постановщик</th><th>Исполнитель</th><th>Статус</th><th aria-sort="descending">Обновлено ↓</th></tr></thead>
+      {acceptance.error ? <p className="form-error" role="alert">{acceptance.error}</p> : null}
+      <div className="ytasks-table-scroll"><table className="ytasks-table"><thead><tr><th>Задача</th><th>Постановщик</th><th>Исполнитель</th><th>Статус</th><th>Время</th><th>Действия</th></tr></thead>
         {boardGroups.map(([type, label]) => {
           const rows = data.tasks.filter(row => row.type === type);
           const hidden = collapsed.includes(type);
           return <tbody key={type}><tr className="ytasks-group"><th colSpan={6} scope="rowgroup"><button aria-expanded={!hidden} onClick={() => setCollapsed(current => hidden ? current.filter(value => value !== type) : [...current, type])}>{hidden ? "›" : "⌄"} {label} <small>({rows.length})</small></button></th></tr>
-            {!hidden ? rows.map(task => <tr key={task.id} data-status={task.status}><td><button className="ytasks-title-link" onClick={() => onOpen(task.id)}><span>#{task.id}</span>{task.title}</button></td><td>{task.project || "—"}</td><td>{task.reporter.name}</td><td><ActorLink actor={task.assignee} onConsole={onConsole} /></td><td><Status task={task} /></td><td><time dateTime={task.updatedAt} title={fullTime(task.updatedAt)}>{time(task.updatedAt)}</time></td></tr>) : null}
+            {!hidden ? Array.from(byAssignee(rows), ([key, group]) => <React.Fragment key={key}>
+              <tr className="ytasks-assignee"><th colSpan={6}>{group[0].assignee.name} <small>({group.length})</small></th></tr>
+              {group.map(task => {
+                const deadline = acceptance.deadlines[task.id];
+                return <tr key={task.id} data-task-id={task.id} data-status={task.status}>
+                  <td><button className="ytasks-title-link" onClick={() => onOpen(task.id)}><span>#{task.id}</span>{task.title}</button></td>
+                  <td>{task.reporter.name}</td><td><ActorLink actor={task.assignee} onConsole={onConsole} /></td>
+                  <td><Status task={task} /></td><td><BoardTime task={task} now={now} /></td>
+                  <td>{canAccept(task) ? <button className="secondary-button ytasks-quick-accept" disabled={deadline === 0 || !!error && deadline === undefined}
+                    title={deadline ? "Отменить отложенную приёмку" : "Принять через 15 секунд"} onClick={() => acceptance.toggle(task)}>
+                    {deadline ? <AcceptanceProgress deadline={deadline} /> : null}
+                    {deadline === 0 ? "Принимаю…" : deadline ? "Отменить" : "Принять"}
+                  </button> : null}</td>
+                </tr>;
+              })}
+            </React.Fragment>) : null}
           </tbody>;
         })}
       </table></div>

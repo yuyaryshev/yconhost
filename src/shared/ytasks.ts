@@ -9,6 +9,7 @@ export type TaskRow = {
   id: number; type: "ordinary" | "lite"; title: string; description: string; project: string;
   reporter: TaskActor; assignee: TaskActor; status: string; statusLabel: string; revision: number;
   createdAt: string; updatedAt: string; progress: TaskProgress | null; result: string | null;
+  startedAt: string | null; completedAt: string | null; classLikeId?: string;
   phase: string | null; url: string | null; allowedActions: string[];
   blockedBy: TaskBlock | null; allowedBlockReasons: BlockReason[];
   chatgpt?: ChatDestination & { state: string; conversationUrl?: string; detail?: string };

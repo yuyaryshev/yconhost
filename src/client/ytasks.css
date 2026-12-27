@@ -67,13 +67,40 @@
 .ytasks-filters > * { width: 100%; min-width: 0; }
 .ytasks-accent { border-color: var(--success); }
 .ytasks-table-scroll { overflow-x: auto; }
-.ytasks-table { width: 100%; min-width: 610px; border-collapse: collapse; table-layout: fixed; }
+.ytasks-table { width: 100%; min-width: 900px; border-collapse: collapse; table-layout: fixed; }
 .ytasks-table td, .ytasks-table th { text-align: left; padding: 6px 9px; border-block-end: 1px solid var(--border); overflow-wrap: anywhere; }
 .ytasks-table thead th { background: var(--surface-bg); }
-.ytasks-table thead th:first-child { width: 31%; }
-.ytasks-table thead th:nth-child(2) { width: 16%; }
-.ytasks-table thead th:nth-child(5) { width: 16%; }
-.ytasks-table thead th:last-child { width: 10%; }
+.ytasks-table thead th:nth-child(2) { width: 14%; }
+.ytasks-table thead th:nth-child(3) { width: 17%; }
+.ytasks-table thead th:nth-child(4) { width: 14%; }
+.ytasks-table thead th:nth-child(5) { width: 194px; }
+.ytasks-table thead th:last-child { width: 118px; }
+.ytasks-done-mode { width: 208px; max-width: 100%; cursor: pointer; }
+.ytasks-done-mode:not([data-mode="hide"]) { border-color: var(--success); }
+.ytasks-assignee th { background: var(--surface-bg-hover); padding: 4px 18px; font-weight: 600; }
+.ytasks-assignee small { color: var(--text-muted); font-weight: normal; }
+.ytasks-table time, .ytasks-duration { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ytasks-duration { color: var(--info); }
+.ytasks-quick-accept {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 100px;
+  padding: 4px;
+  border-color: var(--success);
+  cursor: pointer;
+}
+.ytasks-quick-accept:disabled { opacity: .7; cursor: default; }
+.ytasks-quick-accept:hover { background: var(--surface-bg-hover); }
+.ytasks-accept-fill {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: color-mix(in srgb, var(--success) 40%, transparent);
+  transform-origin: left;
+  animation: ytasks-fill linear forwards;
+}
+@keyframes ytasks-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .ytasks-table tr[data-status="running"] { background: color-mix(in srgb, var(--success) 10%, transparent); }
 .ytasks-group th { background: var(--surface-bg-active); }
 .ytasks-group button, .ytasks-title-link, .ytasks-text-button { margin: 0; padding: 0; border: none; color: inherit; background: transparent; text-align: left; overflow-wrap: anywhere; }
