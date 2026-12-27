@@ -31,6 +31,11 @@ export function taskSignal(id: string) {
   return "YTasks. Run node D:/b/Mine/GIT_Work/YTasks/scripts/agent.js " + id + " read and follow the instructions.";
 }
 
+function matchesTaskSignal(item: Work) {
+  return item.signal === taskSignal(item.deliveryId) ||
+    item.signal === `YTasks. Use local MCP ytasks_agent_read with deliveryId=${item.deliveryId} and follow the instructions.`;
+}
+
 function snapshot(value: any, now: number) {
   const at = Date.parse(value?.observedAt);
   if (!Number.isFinite(at) || Math.abs(at - now) > 10_000 || !Array.isArray(value.items)) throw Error("Invalid or stale YTasks snapshot");
@@ -42,7 +47,7 @@ function snapshot(value: any, now: number) {
       || typeof item.deliveryId !== "string" || !uuid.test(item.deliveryId) || ids.has(item.deliveryId)
       || item.wakeId !== undefined && (item.status !== "running" || typeof item.wakeId !== "string" ||
         !uuid.test(item.wakeId) || item.wakeId === item.deliveryId || ids.has(item.wakeId))
-      || !["queued", "running", "waiting", "blocked"].includes(item.status) || item.signal !== taskSignal(item.deliveryId)) {
+      || !["queued", "running", "waiting", "blocked"].includes(item.status) || !matchesTaskSignal(item)) {
       throw Error("Invalid YTasks work entry");
     }
     work.set(item.consoleId, item);
@@ -170,7 +175,7 @@ export class YTasksWork {
       const latest = await this.readWork();
       const next = latest.work.get(id);
       if (latest.at < observedAt || next?.status !== item.status || next.wakeId !== item.wakeId || next.taskId !== item.taskId ||
-          next.sessionId !== item.sessionId || next.deliveryId !== item.deliveryId) return false;
+          next.sessionId !== item.sessionId || next.deliveryId !== item.deliveryId || next.signal !== item.signal) return false;
       observedAt = latest.at;
       return true;
     };

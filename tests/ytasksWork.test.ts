@@ -15,6 +15,8 @@ import { createApp } from "../src/server/api.js";
 const hour = 3600000;
 const id = "example";
 const sessionId = randomUUID();
+const mcpSignal = (deliveryId: string) =>
+  `YTasks. Use local MCP ytasks_agent_read with deliveryId=${deliveryId} and follow the instructions.`;
 const assignment = (status = "queued", wakeId?: string) => {
   const deliveryId = randomUUID();
   return { consoleId: id, sessionId, taskId: 1, deliveryId, wakeId, status, signal: taskSignal(deliveryId) };
@@ -65,6 +67,59 @@ function fixture() {
     enterCount() { return factory.sessions[0].writes.filter(w => w === "\r").length; }
   };
 }
+
+it("deduplicates both signal formats by delivery and wake IDs across restarts", async () => {
+  const f = fixture();
+  f.manager.start(id);
+  const offer = f.state.items[0];
+  const legacy = offer.signal;
+  const mcp = mcpSignal(offer.deliveryId);
+  offer.signal = mcp;
+  await f.step();
+  offer.signal = legacy;
+  f.restart();
+  await f.step();
+  expect(f.enterCount()).toBe(1);
+  offer.status = "running";
+  offer.wakeId = randomUUID();
+  await f.step();
+  offer.signal = mcp;
+  f.restart();
+  await f.step();
+  expect(f.enterCount()).toBe(2);
+  offer.wakeId = randomUUID();
+  await f.step();
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual([mcp, legacy, mcp].flatMap(s => ["\x1b[200~" + s + "\x1b[201~", "\r"]));
+});
+
+it("rejects altered MCP signals before waking a slot and accepts only the exact matching offer", async () => {
+  const f = fixture();
+  const item = f.state.items[0];
+  const exact = mcpSignal(item.deliveryId);
+  for (const signal of [mcpSignal(randomUUID()), exact + "\n", exact + " extra", "`" + exact + "`",
+    exact.replace("ytasks_agent_read", "ytasks_agent_act"), exact.replace("deliveryId=", "deliveryId =")]) {
+    item.signal = signal;
+    await f.step();
+  }
+  expect(f.factory.sessions).toHaveLength(0);
+  item.signal = exact;
+  await f.step();
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual(["\x1b[200~" + exact + "\x1b[201~", "\r"]);
+});
+
+it("rechecks the selected signal before pasting when the service switches formats", async () => {
+  const f = fixture();
+  f.manager.start(id);
+  const item = f.state.items[0];
+  let reads = 0;
+  f.state.duringRead = () => { if (++reads === 2) item.signal = mcpSignal(item.deliveryId); };
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual([]);
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual(["\x1b[200~" + item.signal + "\x1b[201~", "\r"]);
+});
 
 it("delivers each running wake once with the same credential, never taking ownership of a user run", async () => {
   const f = fixture();
