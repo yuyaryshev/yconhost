@@ -114,6 +114,26 @@ it("defaults to an idle temporary slot with persisted identity and ordinary slid
   expect(f.provider).toHaveBeenCalledTimes(1);
 });
 
+it("directory reads do not slide the four-hour expiry of a YTasks agent", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    const f = await fixture();
+    const { body } = await f.send().expect(200);
+    const list = () => request(f.app).get("/api/consoles?project=AGENTS_TEMP").expect(200);
+    const original = (await list()).body.consoles[0];
+    expect(original.id).toBe(body.consoleId);
+    for (const minutes of [60, 60, 60, 59]) {
+      vi.advanceTimersByTime(minutes * 60000);
+      const [row] = (await list()).body.consoles;
+      expect(row.id).toBe(body.consoleId);
+      expect(row.lastAccessedAt).toBe(original.lastAccessedAt);
+    }
+    vi.advanceTimersByTime(60000);
+    expect((await list()).body.consoles).toEqual([]);
+    expect(f.store.load()).toEqual([]);
+  } finally { vi.useRealTimers(); }
+});
+
 it("never retries an unverified turn and never registers a guessed session", async () => {
   const f = await fixture();
   f.provider.mockImplementationOnce(async (_, emit) => {
