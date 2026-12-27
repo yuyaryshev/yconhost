@@ -58,11 +58,14 @@ it("adds the Russian day and month only after local midnight, including across y
 
 it("counts whole minutes from the attempt start, without wrapping after 24 hours", () => {
   const start = "2026-12-27T00:00:00Z";
-  const at = (ms: number) => duration(start, Date.parse(start) + ms);
-  expect(at(-1)).toBe("00:00");
-  expect(at(479999)).toBe("00:07");
-  expect(at(480000)).toBe("00:08");
-  expect(at(3600000)).toBe("01:00");
-  expect(at(4320000)).toBe("01:12");
-  expect(at(93600000)).toBe("26:00");
+  const at = (minutes: number) => duration(start, Date.parse(start) + minutes * 60_000);
+  expect(at(-1)).toBe("0 минут");
+  expect(at(1)).toBe("1 минута");
+  expect(at(4)).toBe("4 минуты");
+  expect(at(11)).toBe("11 минут");
+  expect(at(21)).toBe("21 минута");
+  expect(at(59.999)).toBe("59 минут");
+  expect(at(60)).toBe("1 ч 0 м");
+  expect(at(135)).toBe("2 ч 15 м");
+  expect(at(1560)).toBe("26 ч 0 м");
 });

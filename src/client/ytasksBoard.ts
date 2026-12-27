@@ -21,6 +21,7 @@ export function byAssignee(rows: TaskRow[]) {
 
 const startDay = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long" });
 const startTime = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" });
+const minuteCount = new Intl.NumberFormat("ru", { style: "unit", unit: "minute", unitDisplay: "long" });
 
 export function boardStart(startedAt: string, now: number) {
   const start = new Date(startedAt);
@@ -30,7 +31,7 @@ export function boardStart(startedAt: string, now: number) {
 
 export function duration(startedAt: string, now: number) {
   const minutes = Math.floor(Math.max(0, now - Date.parse(startedAt)) / 60_000);
-  return [Math.floor(minutes / 60), minutes % 60].map(value => String(value).padStart(2, "0")).join(":");
+  return minutes < 60 ? minuteCount.format(minutes) : `${Math.floor(minutes / 60)} ч ${minutes % 60} м`;
 }
 
 export function canAccept(task: TaskRow) {
