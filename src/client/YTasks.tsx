@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
-import { inWork, useTaskAlerts, type UpdatePage } from "./ytasksAlerts.js";
+import { inWork, repeatDuration, useTaskAlerts, type UpdatePage } from "./ytasksAlerts.js";
 import { acceptanceControl, acceptanceDelay, autoConfirmDelay, boardStart, byAssignee, doneLabel, draftControls, duration, nextMode, type DoneMode } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
@@ -275,7 +275,7 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
     {Object.entries(alerts.watches).map(([id, watch]) => watch.started !== undefined ?
       <div key={id} className="ytasks-ringing">
         <button className="ytasks-text-button" onClick={() => onOpen(+id)}>Задача №{id}</button>
-        <span>{watch.mode === "repeat" ? "Оповещения до " + time(new Date(watch.started + 3600000).toISOString()) : "Оповещение"}</span>
+        <span>{watch.mode === "repeat" ? "Оповещения до " + time(new Date(watch.started + repeatDuration).toISOString()) : "Оповещение"}</span>
         <button className="secondary-button" onClick={() => alerts.stop(+id)}>Выключить</button>
       </div> : null)}
     {showInbox ? <>

@@ -7,7 +7,7 @@ type Watches = Record<number, Watch>;
 
 const key = "yconsole.ytasks.alerts.v1";
 const interval = 5 * 60_000;
-const lifetime = 60 * 60_000;
+export const repeatDuration = 60 * 60_000;
 export const inWork = (status: string) => status === "queued" || status === "running";
 
 export function cycleAlert(watches: Watches, id: number, cursor: number) {
@@ -36,7 +36,7 @@ export function playDue(watches: Watches, now: number, ding: () => boolean) {
   for (const [id, watch] of Object.entries(watches)) {
     if (watch.started === undefined || watch.next === undefined || watch.next > now) continue;
     const age = Math.max(0, now - watch.started);
-    if (watch.mode === "repeat" && age >= lifetime) {
+    if (watch.mode === "repeat" && age >= repeatDuration) {
       delete watches[+id];
     } else if (ding()) {
       if (watch.mode === "once") delete watches[+id];
@@ -47,7 +47,11 @@ export function playDue(watches: Watches, now: number, ding: () => boolean) {
 }
 
 function load(): Watches {
-  return JSON.parse(localStorage.getItem(key) ?? "{}");
+  try {
+    const data: Watches = JSON.parse(localStorage.getItem(key) ?? "{}");
+    return Object.fromEntries(Object.entries(data).filter(([id, w]) =>
+      Number.isSafeInteger(+id) && Number.isSafeInteger(w?.after) && (w.mode === "once" || w.mode === "repeat")));
+  } catch { return {}; }
 }
 
 // A short struck bell, with upper partials decaying faster than the fundamental.
@@ -136,18 +140,26 @@ export function useTaskAlerts(read: (after: number, signal: AbortSignal) => Prom
   }, [cursor, read]);
 
   useEffect(() => {
-    const next = Math.min(...Object.values(watches).map(w => w.next ?? Infinity));
-    if (!Number.isFinite(next)) return;
+    const deadlines = new Set<number>();
+    for (const watch of Object.values(watches)) {
+      if (watch.next !== undefined) deadlines.add(watch.next);
+      if (watch.mode === "repeat" && watch.started !== undefined) deadlines.add(watch.started + repeatDuration);
+    }
+    if (!deadlines.size) return;
     const tick = () => void change(state => playDue(state, Date.now(), () => {
       if (audio?.state !== "running") return false;
       bell(audio);
       return true;
     }));
-    const timer = setTimeout(tick, Math.max(0, next - Date.now()));
+    // Background tabs throttle timers. Play a new event directly, and keep the
+    // expiry timer even when the browser requires another gesture to play.
+    const now = Date.now();
+    if (Math.min(...deadlines) <= now) tick();
+    const timers = [...deadlines].filter(t => t > now).map(t => setTimeout(tick, t - now));
     audio?.addEventListener("statechange", tick);
     document.addEventListener("visibilitychange", tick);
     return () => {
-      clearTimeout(timer);
+      timers.forEach(clearTimeout);
       audio?.removeEventListener("statechange", tick);
       document.removeEventListener("visibilitychange", tick);
     };
