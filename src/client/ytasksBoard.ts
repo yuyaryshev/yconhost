@@ -34,8 +34,18 @@ export function duration(startedAt: string, now: number) {
   return minutes < 60 ? minuteCount.format(minutes) : `${Math.floor(minutes / 60)} ч ${minutes % 60} м`;
 }
 
-export function canAccept(task: TaskRow) {
-  return task.type === "ordinary" && task.status === "review" && task.allowedActions.includes("accept");
+export const acceptanceDelay = 15_000;
+
+export function acceptanceControl(task: TaskRow) {
+  if (task.type !== "ordinary" || task.status !== "review") return;
+  if (task.acceptAt != null) {
+    const deadline = Date.parse(task.acceptAt);
+    if (Number.isFinite(deadline) && task.allowedActions.includes("cancelAccept")) {
+      return { action: "cancelAccept", deadline } as const;
+    }
+    return;
+  }
+  if (task.allowedActions.includes("accept")) return { action: "accept", deadline: null } as const;
 }
 
 export const autoConfirmDelay = 90_000;
@@ -46,18 +56,4 @@ export function draftControls(task: TaskRow) {
   const confirm = task.allowedActions.includes("confirm");
   const pause = Number.isFinite(deadline) && task.allowedActions.includes("pauseAutoConfirm");
   if (confirm || pause) return { confirm, pause, deadline };
-}
-
-export const acceptanceDelay = 15_000;
-
-export function scheduleAcceptance(send: () => void) {
-  const deadline = performance.now() + acceptanceDelay;
-  let timer = setTimeout(finish, acceptanceDelay);
-  function finish() {
-    // Browsers can round a timeout down. Never submit before the full delay.
-    const remaining = deadline - performance.now();
-    if (remaining > 0) timer = setTimeout(finish, Math.ceil(remaining));
-    else send();
-  }
-  return { deadline, cancel: () => clearTimeout(timer) };
 }

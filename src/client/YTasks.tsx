@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
-import { acceptanceDelay, autoConfirmDelay, boardStart, byAssignee, canAccept, doneLabel, draftControls, duration, nextMode, scheduleAcceptance, type DoneMode } from "./ytasksBoard.js";
+import { acceptanceControl, acceptanceDelay, autoConfirmDelay, boardStart, byAssignee, doneLabel, draftControls, duration, nextMode, type DoneMode } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
 type Store = ReturnType<typeof useDialogStore>;
@@ -17,6 +17,9 @@ const blockNames: Record<string, string> = { Question: "Ждать ответа"
 const historyNames: Record<string, string> = { ...actionNames, message: "Сообщение", resumed: "Работа возобновлена", create: "Создание" };
 
 function historyName(event: TaskEvent) {
+  if (event.kind === "acceptScheduled") return "Приёмка запланирована";
+  if (event.kind === "cancelAccept") return "Приёмка отменена";
+  if (event.kind === "accept") return "Задача принята";
   if (event.kind === "confirm") return event.data.automatic ? "Подтверждено автоматически" : "Подтверждено вручную";
   if (event.kind === "pauseAutoConfirm") return "Автоподтверждение приостановлено";
   if (event.kind !== "blockedBy") return historyNames[event.kind] ?? event.kind;
@@ -150,48 +153,36 @@ function ChatLink({ chat }: { chat: NonNullable<TaskRow["chatgpt"]> }) {
   </div>;
 }
 
-// Keep the clock on the board, independent of row order, visibility and pagination.
-function useBoardAcceptance(tasks: TaskRow[] | undefined, refresh: () => void) {
-  const timers = useRef(new Map<number, ReturnType<typeof scheduleAcceptance>>());
-  const [deadlines, setDeadlines] = useState<Record<number, number>>({});
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const active = timers.current;
-    return () => { active.forEach(timer => timer.cancel()); active.clear(); };
-  }, []);
-  function clear(id: number) {
-    timers.current.get(id)?.cancel();
-    timers.current.delete(id);
-    setDeadlines(current => { const next = { ...current }; delete next[id]; return next; });
+type Acceptance = NonNullable<ReturnType<typeof acceptanceControl>>;
+
+function AcceptanceButton({ control, disabled, onAction }: {
+  control: Acceptance; disabled: boolean; onAction: (name: Acceptance["action"]) => void;
+}) {
+  const { action, deadline } = control;
+  const pending = deadline !== null;
+  return <button type="button" className="secondary-button ytasks-quick-accept ytasks-accept"
+    data-pending={pending} disabled={disabled} onClick={() => onAction(action)}
+    title={pending ? "Отменить приёмку до " + new Date(deadline).toLocaleTimeString("ru") : "Принять через 15 секунд"}>
+    {pending ? <TimedFill key={deadline} period={acceptanceDelay} remaining={deadline - Date.now()} /> : null}
+    {pending ? "Отменить" : "Принять"}
+  </button>;
+}
+
+function BoardAcceptance({ task, refresh }: { task: TaskRow; refresh: () => void }) {
+  const action = useAction();
+  // The act response can arrive before the board poll for this revision.
+  const [updated, setUpdated] = useState<TaskRow>();
+  const current = updated && updated.revision > task.revision ? updated : task;
+  const control = acceptanceControl(current);
+  async function send(name: Acceptance["action"]) {
+    const result = await action.send({ taskId: current.id, expectedRevision: current.revision, action: name });
+    if (result) setUpdated(result.task);
+    refresh();
   }
-  useEffect(() => {
-    for (const task of tasks ?? []) {
-      if (!canAccept(task) && timers.current.has(task.id)) clear(task.id);
-    }
-  }, [tasks]);
-  function toggle({ id, revision }: TaskRow) {
-    const pending = timers.current.get(id);
-    if (pending) {
-      if (performance.now() < pending.deadline) clear(id);
-      return;
-    }
-    setError("");
-    const timer = scheduleAcceptance(async () => {
-      setDeadlines(current => ({ ...current, [id]: 0 }));
-      try {
-        // Never accept a different revision of the result the owner reviewed.
-        await invoke("act", { taskId: id, expectedRevision: revision, action: "accept", requestId: crypto.randomUUID() });
-      } catch (reason) {
-        setError("#" + id + ": " + (reason as Error).message);
-      } finally {
-        if (timers.current.get(id) === timer) clear(id);
-        refresh();
-      }
-    });
-    timers.current.set(id, timer);
-    setDeadlines(current => ({ ...current, [id]: timer.deadline }));
-  }
-  return { deadlines, toggle, error };
+  return <>
+    {control ? <AcceptanceButton control={control} disabled={action.busy} onAction={send} /> : null}
+    {action.error ? <div className="form-error" role="alert">{action.error}</div> : null}
+  </>;
 }
 
 function TimedFill({ remaining, period }: { remaining: number; period: number }) {
@@ -252,7 +243,6 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
   const action = useAction();
   useEffect(() => { const timer = setTimeout(() => { setOffset(0); setDebounced(q.trim()); }, 220); return () => clearTimeout(timer); }, [q]);
   const { data, error } = useRead<TaskBoard>(open && !showInbox ? { view: "board", doneMode, offset, limit: 50, ...(debounced ? { q: debounced } : {}), ...(project ? { project } : {}), ...(status ? { status } : {}), ...(assigneeId ? { assigneeId } : {}) } : null, version, 1800, true);
-  const acceptance = useBoardAcceptance(data?.tasks, () => setVersion(v => v + 1));
   const draftAction = useAction();
   const now = Date.now();
   useEffect(() => {
@@ -309,7 +299,6 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
     </form> : null}
     {error ? <p className="form-error" role="alert">{error}</p> : !data ? <p role="status">Загрузка...</p> : null}
     {data ? <>
-      {acceptance.error ? <p className="form-error" role="alert">{acceptance.error}</p> : null}
       {draftAction.error ? <p className="form-error" role="alert">{draftAction.error}</p> : null}
       <div className="ytasks-table-scroll"><table className="ytasks-table"><thead><tr>
         <th>Задача</th><th>Постановщик</th>
@@ -325,22 +314,18 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
               {groupByAssignee ? <tr className="ytasks-assignee"><th colSpan={columnCount}>
                 <ActorLink actor={group[0].assignee} onConsole={onConsole} /> <small>({group.length})</small>
               </th></tr> : null}
-              {group.map(task => {
-                const deadline = acceptance.deadlines[task.id];
-                return <tr key={task.id} data-task-id={task.id} data-status={task.status}>
+              {group.map(task => (
+                <tr key={task.id} data-task-id={task.id} data-status={task.status}>
                   <td><button className="ytasks-title-link" onClick={() => onOpen(task.id)}><span>#{task.id}</span>{task.title}</button></td>
                   <td>{task.reporter.name}</td>
                   {!groupByAssignee ? <td><ActorLink actor={task.assignee} onConsole={onConsole} /></td> : null}
                   <td><Status task={task} /></td><td><BoardTime task={task} now={now} /></td>
-                  <td>{canAccept(task) ? <button className="secondary-button ytasks-quick-accept" disabled={deadline === 0 || !!error && deadline === undefined}
-                    title={deadline ? "Отменить отложенную приёмку" : "Принять через 15 секунд"} onClick={() => acceptance.toggle(task)}>
-                    {deadline ? <TimedFill key={deadline} period={acceptanceDelay} remaining={deadline - performance.now()} /> : null}
-                    {deadline === 0 ? "Принимаю…" : deadline ? "Отменить" : "Принять"}
-                  </button> : null}
+                  <td>
+                    {!error && task.status === "review" ? <BoardAcceptance task={task} refresh={() => setVersion(v => v + 1)} /> : null}
                     {!error && task.status === "draft" ? <DraftActions task={task} action={draftAction} refresh={() => setVersion(v => v + 1)} /> : null}
                   </td>
-                </tr>;
-              })}
+                </tr>
+              ))}
             </React.Fragment>) : null}
           </tbody>;
         })}
@@ -413,7 +398,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
   }
   function reviewActions(position: "top" | "bottom") {
     if (!review) return null;
-    const accept = task.allowedActions.includes("accept");
+    const accept = acceptanceControl(task);
     const sendBack = task.allowedActions.includes("return");
     if (!accept && !sendBack) return null;
     if (sendBack && returnAt === position) return <form className="ytasks-review" onSubmit={event => { event.preventDefault(); void submit("return"); }}>
@@ -422,7 +407,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
       <button type="button" className="secondary-button" disabled={action.busy} onClick={() => setReturnAt(undefined)}>Назад</button>
     </form>;
     return <div className="ytasks-review">
-      {accept ? <button type="button" className="secondary-button ytasks-accept" disabled={action.busy} onClick={() => void submit("accept")}>Принять</button> : null}
+      {accept ? <AcceptanceButton control={accept} disabled={action.busy} onAction={submit} /> : null}
       {sendBack ? <button type="button" className="secondary-button ytasks-return" disabled={action.busy} onClick={() => { action.clearError(); setReturnAt(position); }}>Вернуть на доработку</button> : null}
     </div>;
   }

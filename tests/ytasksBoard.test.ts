@@ -1,5 +1,5 @@
-import { expect, it, vi } from "vitest";
-import { boardStart, byAssignee, canAccept, draftControls, duration, nextMode, scheduleAcceptance } from "../src/client/ytasksBoard.js";
+import { expect, it } from "vitest";
+import { acceptanceControl, boardStart, byAssignee, draftControls, duration, nextMode } from "../src/client/ytasksBoard.js";
 import type { TaskRow } from "../src/shared/ytasks.js";
 
 const row = (id: number, project: string, name: string, classLikeId?: string) => ({
@@ -23,23 +23,19 @@ it("only offers authorized draft commands and never pauses an already paused tim
   expect(draftControls({ ...task, allowedActions: ["message", "cancel"] })).toBeUndefined();
   expect(draftControls({ ...task, type: "lite" })).toBeUndefined();
   expect(draftControls({ ...task, status: "queued" })).toBeUndefined();
-  expect(canAccept(task)).toBe(false);
+  expect(acceptanceControl(task)).toBeUndefined();
 });
 
-it("cancels one review at 14999 ms and sends the other exactly once at 15000 ms", () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-  try {
-    const accepted: number[] = [];
-    const first = scheduleAcceptance(() => accepted.push(1));
-    scheduleAcceptance(() => accepted.push(2));
-    vi.advanceTimersByTime(14999);
-    expect(accepted).toEqual([]);
-    first.cancel();
-    vi.advanceTimersByTime(1);
-    expect(accepted).toEqual([2]);
-    vi.advanceTimersByTime(60000);
-    expect(accepted).toEqual([2]);
-  } finally { vi.useRealTimers(); }
+it("restores a server-scheduled acceptance from a fresh read and obeys permissions", () => {
+  const task = row(1, "A", "agent");
+  const acceptAt = "2026-12-27T08:00:15.050Z";
+  const pending = { ...task, acceptAt, allowedActions: ["message", "cancelAccept"] };
+  expect(acceptanceControl(pending)).toEqual({ action: "cancelAccept", deadline: Date.parse(acceptAt) });
+  expect(acceptanceControl({ ...pending, allowedActions: ["accept"] })).toBeUndefined();
+  expect(acceptanceControl({ ...pending, type: "lite" })).toBeUndefined();
+  expect(acceptanceControl({ ...pending, status: "done" })).toBeUndefined();
+  expect(acceptanceControl({ ...pending, acceptAt: null })).toBeUndefined();
+  expect(acceptanceControl({ ...task, acceptAt: null })).toEqual({ action: "accept", deadline: null });
 });
 
 it("groups visible ordinary tasks by agent across projects without empty subgroups", () => {
@@ -52,11 +48,11 @@ it("groups visible ordinary tasks by agent across projects without empty subgrou
 it("separates same-named Lite modules by project and does not expose ordinary acceptance", () => {
   const rows = [row(1, "A", "A.M", "M"), row(2, "B", "B.M", "M"), row(3, "B", "B.Solution storage", "solution:storage")];
   expect([...byAssignee(rows).values()].map(group => group[0].assignee.name)).toEqual(["A.M", "B.M", "B.Solution storage"]);
-  expect(canAccept(rows[0])).toBe(false);
+  expect(acceptanceControl(rows[0])).toBeUndefined();
   const ordinary = row(4, "A", "agent");
-  expect(canAccept(ordinary)).toBe(true);
-  expect(canAccept({ ...ordinary, allowedActions: ["message"] })).toBe(false);
-  expect(canAccept({ ...ordinary, status: "running" })).toBe(false);
+  expect(acceptanceControl(ordinary)?.action).toBe("accept");
+  expect(acceptanceControl({ ...ordinary, allowedActions: ["message"] })).toBeUndefined();
+  expect(acceptanceControl({ ...ordinary, status: "running" })).toBeUndefined();
 });
 
 it("adds the Russian day and month only after local midnight, including across years", () => {

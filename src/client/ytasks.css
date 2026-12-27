@@ -163,7 +163,7 @@
 .ytasks-review textarea { flex: 1 0 100%; min-width: 0; }
 .ytasks-review .ytasks-accept { --review-color: var(--success); }
 .ytasks-review .ytasks-return { --review-color: var(--danger); }
-.ytasks-review :is(.ytasks-accept, .ytasks-return) {
+.ytasks-review :is(.ytasks-accept[data-pending="false"], .ytasks-return) {
   color: var(--app-bg);
   background: var(--review-color);
   border-color: var(--review-color);
