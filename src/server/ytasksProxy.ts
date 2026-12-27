@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import type { Express } from "express";
 import { ChatBrowser } from "./chatgptBrowser.js";
+import { AgentCreationError, type agentCreator } from "./ytasksAgents.js";
+import type { runProvider } from "./agentProviders.js";
 
-export type YTasksProxyConfig = { url: string; tokenFile: string; browser?: ChatBrowser };
+export type YTasksProxyConfig = { url: string; tokenFile: string; browser?: ChatBrowser; agentProvider?: typeof runProvider };
 
 export function ytasksRequest(config: YTasksProxyConfig, path: string, body?: unknown, signal?: AbortSignal) {
   const url = new URL(config.url);
@@ -18,7 +20,19 @@ export function ytasksRequest(config: YTasksProxyConfig, path: string, body?: un
   });
 }
 
-export function installYTasksProxy(app: Express, config = configuredProxy()): void {
+export function installYTasksProxy(app: Express, config = configuredProxy(), create?: ReturnType<typeof agentCreator>): void {
+  app.post("/api/ytasks/agents", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const token = config && fs.readFileSync(config.tokenFile, "utf8").trim();
+      if (!token || req.get("authorization") !== "Bearer " + token) throw new AgentCreationError(401, "UNAUTHORIZED", "Owner bearer required");
+      if (!create || !config.agentProvider && new URL(config.url).port !== "4350") throw new AgentCreationError(503, "UNAVAILABLE", "Agent creation disabled");
+      res.json(await create(req.body));
+    } catch (error) {
+      const failure = error instanceof AgentCreationError ? error : new AgentCreationError(503, "REGISTRATION_FAILED", error instanceof Error ? error.message : "Registration failed");
+      res.status(failure.status).json({ error: { code: failure.code, message: failure.message } });
+    }
+  });
   app.get("/api/ytasks/chatgpt/targets", async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {

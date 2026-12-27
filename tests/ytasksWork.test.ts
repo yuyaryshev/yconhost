@@ -68,6 +68,20 @@ function fixture() {
   };
 }
 
+it("wakes only explicitly provisioned temporary agents in AGENTS_TEMP", async () => {
+  const f = fixture();
+  const row = f.manager.list()[0];
+  row.project = "AGENTS_TEMP";
+  row.persistent = false;
+  await f.step();
+  expect(f.factory.sessions).toHaveLength(0);
+  row.ytasksAgent = true;
+  await f.step();
+  await f.step();
+  expect(f.enterCount()).toBe(1);
+  expect(row.persistent).toBe(false);
+});
+
 it("deduplicates both signal formats by delivery and wake IDs across restarts", async () => {
   const f = fixture();
   f.manager.start(id);

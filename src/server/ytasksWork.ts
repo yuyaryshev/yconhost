@@ -5,7 +5,7 @@ import { codexComposer, composerOccupancy } from "./consoleInput.js";
 import type { ConsoleManager } from "./consoleManager.js";
 import type { ExternalControl } from "./externalControl.js";
 import { ycodexHome } from "./folders/ycodexLaunch.mjs";
-import { liveConsole, resumeTarget } from "./taskDelivery.js";
+import { liveConsole, resumeTarget, temporaryTaskAgent } from "./taskDelivery.js";
 import type { ConsoleRecord } from "./types.js";
 import { ytasksRequest, type YTasksProxyConfig } from "./ytasksProxy.js";
 
@@ -114,7 +114,7 @@ export class YTasksWork {
 
   private eligible(row: ConsoleRecord, sessionId: string, nativeId: string) {
     if (this.stopped || !this.manager.runtimeAvailable() || row.runtimeConnected === false
-      || row.project !== this.manager.getSettings().codexContexts.projectName || !row.persistent
+      || !temporaryTaskAgent(row) && (row.project !== this.manager.getSettings().codexContexts.projectName || !row.persistent)
       || row.runtimeAgent || row.readonly || row.orphaned || row.pendingRestart || row.nativeCli?.visible
       || workSession(row, sessionId) !== nativeId) return false;
     const view = this.control.get(row.id);

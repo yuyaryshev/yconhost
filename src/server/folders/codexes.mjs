@@ -85,7 +85,7 @@ export function createCodexFolder(config, { createSession = createCodexSession }
     },
     getVariables: (_context, entry) => {
       const workDir = path.resolve(entry.cwd || config.defaultCwd || process.cwd());
-      const projectDir = extractCwd(entry.command ?? "", workDir);
+      const projectDir = entry._projectDir || extractCwd(entry.command ?? "", workDir);
       return { work_dir: workDir, project_dir: projectDir, agents_dir: projectDir, session_id: entry.session_id ?? sessionMatch(entry.command ?? "")?.[1] ?? "" };
     },
     list: () => {
@@ -108,13 +108,23 @@ export function createCodexFolder(config, { createSession = createCodexSession }
         return true;
       }).map(toItem);
     },
-    create: (_context, values) => {
+    create: (context, values) => {
       validate(values);
       const before = read();
       unique(before, values);
       if (sections(before).some((item) => item.name === values.name.trim())) throw new Error("This name is present in Markdown, possibly DELETED; restore or rename that section first");
-      const command = `ycodex${values.session_id ? ` resume ${values.session_id}` : ""} ${newCodexFlags}`;
-      save(before, `${before}${before.endsWith("\n") ? "" : "\n"}\n${render(values, command)}`);
+      const launch = context?.agentLaunch;
+      const command = launch?.command ?? `ycodex${values.session_id ? ` resume ${values.session_id}` : ""} ${newCodexFlags}`;
+      let section = render(values, command);
+      if (launch) {
+        if (sections(before).some(item => item.name.toLowerCase() === values.name.toLowerCase())) throw new Error("Duplicate Codex contexts name");
+        if (launch.projectDir !== values.cwd) section = metadata(section, "ProjectDir", JSON.stringify(launch.projectDir));
+      }
+      const after = `${before}${before.endsWith("\n") ? "" : "\n"}\n${section}`;
+      if (launch && !sections(after).some(item => item.name === values.name && item.session_id === values.session_id && item.command.endsWith(command))) {
+        throw new Error("Cannot round-trip agent registration in Codex contexts");
+      }
+      save(before, after);
       return { key: values.session_id || values.name.trim() };
     },
     update: (_context, original, values) => {
@@ -150,7 +160,7 @@ function toItem(item) {
     pinned_text: item.pinned_text ?? defaultPinnedText,
     command: item.command, cwd: item.cwd, shell: process.platform === "win32" ? "cmd.exe" : undefined,
     noRun: true, background: item.background, ansiParserEnabled: true,
-    values: { name: item.name, description: item.description ?? "", pinned_text: item.pinned_text ?? defaultPinnedText, session_id: item.session_id, cwd: item.cwd, background: item.background ?? "", _revision: item._revision }
+    values: { name: item.name, description: item.description ?? "", pinned_text: item.pinned_text ?? defaultPinnedText, session_id: item.session_id, cwd: item.cwd, background: item.background ?? "", _revision: item._revision, ...(item._projectDir ? { _projectDir: item._projectDir } : {}) }
   };
 }
 
@@ -170,6 +180,7 @@ export function parseSections(text, defaultCwd = process.cwd()) {
     const name = heading.replace(/^DELETED\s*/i, "");
     let background = "";
     let description = "";
+    let projectDir;
     const sectionBlocks = fencedBlocks(raw);
     const pinned = sectionBlocks.filter((block) => block.tag === "pinned_text");
     if (pinned.length > 1 || pinned.some((block) => !block.closed)) throw new Error(`Invalid pinned_text block in ${JSON.stringify(name)}`);
@@ -181,6 +192,8 @@ export function parseSections(text, defaultCwd = process.cwd()) {
         if (color) background = color.trim();
         const desc = line.match(/^Description:[ \t]*([^\r\n]*)/)?.[1];
         if (desc !== undefined) { try { description = JSON.parse(desc); } catch { description = desc; } }
+        const project = line.match(/^ProjectDir:[ \t]*("[^\r\n]*")/);
+        if (project) { try { projectDir = JSON.parse(project[1]); } catch { /* Ignore unrelated Markdown. */ } }
       }
       lineOffset += line.length;
     }
@@ -189,7 +202,7 @@ export function parseSections(text, defaultCwd = process.cwd()) {
     const launch = launchIndex < 0 ? "" : normalizeAgentCommand(code[launchIndex].trim());
     const command = launch ? [...prefixes, launch].join(" & ") : "";
     const pinnedText = pinned.length ? raw.slice(pinned[0].bodyStart, pinned[0].bodyEnd).replace(/\r?\n$/, "").replace(/\r\n/g, "\n") : defaultPinnedText;
-    return { start, end, raw, name, deleted, background, description, pinned_text: pinnedText, hasPinnedText: pinned.length > 0, command, session_id: sessionMatch(command)?.[1] ?? "", cwd: extractCwd(command, defaultCwd), _revision: hash(raw) };
+    return { start, end, raw, name, deleted, background, description, pinned_text: pinnedText, hasPinnedText: pinned.length > 0, command, session_id: sessionMatch(launch)?.[1] ?? "", cwd: extractCwd(command, defaultCwd), _revision: hash(raw), ...(projectDir ? { _projectDir: projectDir } : {}) };
   });
 }
 

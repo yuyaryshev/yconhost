@@ -379,6 +379,7 @@ export class ConsoleManager {
     const now = new Date().toISOString();
     const record: ConsoleRecord = {
       runtimeAgent: request.runtimeAgent,
+      ytasksAgent: request.ytasksAgent,
       id,
       folderId: request.folderId,
       sourceKey: request.sourceKey,
@@ -1031,6 +1032,7 @@ export class ConsoleManager {
   private requestFromRecord(record: ConsoleRecord, preserveId = false): ConsoleCreateRequest {
     return {
       runtimeAgent: record.runtimeAgent,
+      ytasksAgent: record.ytasksAgent,
       id: preserveId ? record.id : undefined,
       folderId: record.folderId,
       sourceKey: record.sourceKey,

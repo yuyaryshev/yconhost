@@ -37,6 +37,7 @@ export interface FolderInfo extends FolderConfig {
 }
 
 export interface SourceMetadata {
+  ytasksAgent?: boolean;
   folderId?: string;
   sourceKey?: string;
   sourceValues?: Record<string, string>;

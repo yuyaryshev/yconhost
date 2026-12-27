@@ -10,6 +10,7 @@ import { launchPinnedAction } from "./pinnedActions.js";
 import { installAgentApi } from "./agentApi.js";
 import { isTempProject, TEMP_PROJECT } from "../shared/consoleProjects.js";
 import { installYTasksProxy, type YTasksProxyConfig } from "./ytasksProxy.js";
+import { agentCreator } from "./ytasksAgents.js";
 import { installTaskDelivery, type TaskDeliveryConfig } from "./taskDelivery.js";
 
 const ownerFolderAction: express.RequestHandler = (req, res, next) => {
@@ -26,13 +27,13 @@ export function createApp(manager: ConsoleManager, options: { folders?: FolderSe
   const folders = options.folders ?? new FolderService(manager);
   app.locals.folders = folders;
   app.use(express.json({ limit: "1mb" }));
-  installYTasksProxy(app, options.ytasks);
+  installYTasksProxy(app, options.ytasks, agentCreator(manager, folders, options.ytasks?.agentProvider));
   installTaskDelivery(app, manager, options.taskDelivery);
   const runtime = installAgentApi(app, manager, folders);
   const manualConsole = (body: any, register = false, agent = false) => {
     if (body.pinned_text !== undefined && (typeof body.pinned_text !== "string" || body.pinned_text.length > 65536)) throw new Error("pinned_text must be a string of at most 64 KiB");
     const project = folders.manualConsoleProject(body.project, body.persistent);
-    const definition = { ...body, project, persistent: body.persistent ?? !(agent || isTempProject(project)) };
+    const definition = { ...body, ytasksAgent: undefined, project, persistent: body.persistent ?? !(agent || isTempProject(project)) };
     return register ? manager.registerConsole(definition) : manager.create(definition);
   };
   const addProject = (body: any) => folders.configure({ ...body, type: body.type ?? "manual" });

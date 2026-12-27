@@ -168,13 +168,14 @@ export class FolderService {
     });
   }
 
-  async createEntry(project: string, values: Record<string, string>): Promise<ConsoleRecord[]> {
+  async createEntry(project: string, values: Record<string, string>, agentLaunch?: { command: string; projectDir: string }): Promise<ConsoleRecord[]> {
     const state = this.require(project);
     if (isTempProject(state.info.name) && values?.persistent === "true") throw new Error("persistent:true is not allowed in Temp");
     return this.locked(state, async () => {
       await this.validateValues(state, values);
       if (!state.info.capabilities.create) throw new Error("Folder does not support create");
-      if (state.info.type === "scripted") await this.runner(state).call("create", this.context(state.info), values);
+      if (agentLaunch && state.info.type !== "scripted") throw new Error("Agent registration needs a scripted folder");
+      if (state.info.type === "scripted") await this.runner(state).call("create", { ...this.context(state.info), agentLaunch }, values);
       else if (state.info.type === "my_wins") this.manager.addMywinsEntry(state.info.name, this.mywinsValues(values));
       else this.manager.registerConsole({ project: state.info.name, name: values.name, description: values.description, pinned_text: values.pinned_text, command: values.command, cwd: values.cwd || undefined, background: values.background, persistent: !isTempProject(state.info.name) });
       return this.applyList(state);

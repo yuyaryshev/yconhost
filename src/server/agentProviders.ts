@@ -20,7 +20,7 @@ export interface ProviderRequest {
   phaseMcp?: PhaseMcpConfig;
   manifestFile?: string;
   recordingFile?: string;
-  purpose?: "timeline";
+  purpose?: "timeline" | "bootstrap";
   resume: boolean;
 }
 export interface ProviderResult { text: string; nativeSessionId?: string; usage?: Record<string, unknown> }
@@ -187,17 +187,20 @@ export function agentAccountEnvironment(account: AgentAccount): NodeJS.ProcessEn
 async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: AbortSignal): Promise<ProviderResult> {
   if (typeof request.input !== "string") throw new Error("CLI input must be text");
   const claude = request.selection.provider === "claude";
+  const bootstrap = request.purpose === "bootstrap";
+  const model = request.selection.model ? [claude ? "--model" : "-m", request.selection.model] : [];
   const mimic = request.selection.provider === "mimic";
   const appServer = mimic || Boolean(request.phaseMcp);
   const nativeId = request.nativeSessionId || (claude ? crypto.randomUUID() : undefined);
   const mcpConfigFile = request.mcpConfigFile || request.account.mcpConfigFile;
   if (mcpConfigFile && (!claude || !path.isAbsolute(mcpConfigFile) || !fs.statSync(mcpConfigFile).isFile())) throw new Error("Claude MCP config must be an existing absolute file");
-  const args = [...(request.account.args ?? []), ...(appServer ? (mimic ? ["--recording", request.recordingFile!, "app-server"] : ["app-server", "--listen", "stdio://"]) : claude ? ["--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--dangerously-skip-permissions", "--model", request.selection.model,
+  const args = [...(request.account.args ?? []), ...(appServer ? (mimic ? ["--recording", request.recordingFile!, "app-server"] : ["app-server", "--listen", "stdio://"]) : claude ? ["--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--dangerously-skip-permissions", ...model,
+    ...(bootstrap ? ["--tools", ""] : []),
     ...(mcpConfigFile ? ["--mcp-config", mcpConfigFile] : []), ...(request.instructions ? ["--append-system-prompt", request.instructions] : []), ...(request.alias ? ["--name", request.alias] : []),
     ...(request.selection.reasoningEffort ? ["--effort", request.selection.reasoningEffort === "minimal" ? "low" : request.selection.reasoningEffort] : []), ...(request.resume ? ["--resume", nativeId!] : ["--session-id", nativeId!])] :
-    ["exec", ...(request.resume ? ["resume", nativeId!] : ["--skip-git-repo-check", "-C", request.cwd]),
+    [...(bootstrap ? ["--no-daemon", "--bypass-safety-y"] : []), "exec", ...(request.resume ? ["resume", nativeId!] : ["--skip-git-repo-check", "-C", request.cwd]),
       ...(request.purpose === "timeline" ? ["--ephemeral", "--ignore-user-config", "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "code_mode", "--disable", "apps", "--disable", "plugins", "-c", 'web_search="disabled"', "-c", 'approval_policy="never"'] : ["--dangerously-bypass-approvals-and-sandbox"]),
-      "--json", "-m", request.selection.model,
+      "--json", ...model,
       ...(request.selection.reasoningEffort ? ["-c", `model_reasoning_effort="${request.selection.reasoningEffort}"`] : []),
       ...(request.instructions ? ["-c", `developer_instructions=${JSON.stringify(request.instructions)}`] : []), "-"])];
   let executable = request.account.executable || (claude ? "claude" : "ycodex");
@@ -278,7 +281,7 @@ async function runCli(request: ProviderRequest, emit: ProviderEmit, signal?: Abo
   });
   child.stdin.on("error", error => { failure ||= error.message; });
   const instructions = path.join(request.cwd, "AGENTS.md");
-  const prompt = claude && fs.existsSync(instructions) ? `Repository instructions:\n${fs.readFileSync(instructions, "utf8")}\n\n${request.input}` : request.input;
+  const prompt = claude && !bootstrap && fs.existsSync(instructions) ? `Repository instructions:\n${fs.readFileSync(instructions, "utf8")}\n\n${request.input}` : request.input;
   child.stdin.end(prompt);
   try {
     const { code, exitSignal } = await new Promise<{ code: number | null; exitSignal: NodeJS.Signals | null }>((resolve, reject) => { child.once("error", reject); child.once("close", (code, exitSignal) => resolve({ code, exitSignal })); });

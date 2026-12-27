@@ -25,6 +25,8 @@ export type TaskDeliveryConfig = { tokenFile: string; bindingsFile: string; auth
 type JournalEntry = { signature: string; receipt: Receipt };
 const sessionPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 export const liveConsole = (row: ConsoleRecord) => Boolean(row.pid) || ["starting", "running", "ready"].includes(row.status);
+export const temporaryTaskAgent = (row: ConsoleRecord) =>
+  row.project === "AGENTS_TEMP" && row.ytasksAgent === true && row.persistent === false;
 const sessionOf = (row: ConsoleRecord) => {
   const value = row.sourceValues?.session_id || row.pinnedVariables?.session_id || row.sourceKey;
   return typeof value === "string" && sessionPattern.test(value) ? value : null;
@@ -70,7 +72,8 @@ class TaskDelivery {
     const sessionId = sessionOf(row);
     const generation = sessionId && (liveConsole(row) && row.runId || digest([id, sessionId, row.runId, row.command, row.cwd, row.shell, row.args]));
     const state: TaskDeliveryState = { consoleId: id, occupancy: "unknown", sessionId, generation, observedAt: new Date().toISOString(), canAccept: false, canWake: false };
-    if (!sessionId || !generation || row.readonly || row.runtimeAgent || row.pendingRestart || row.orphaned || row.project !== this.manager.getSettings().codexContexts.projectName) return { row, state: { ...state, reason: "unverified_session" } };
+    if (!sessionId || !generation || row.readonly || row.runtimeAgent || row.pendingRestart || row.orphaned ||
+        row.project !== this.manager.getSettings().codexContexts.projectName && !temporaryTaskAgent(row)) return { row, state: { ...state, reason: "unverified_session" } };
     if (resumeTarget(row)?.[2] !== sessionId) return { row, state: { ...state, reason: "unverified_launch" } };
     const target = { consoleId: id, sessionId, generation };
     if (!this.manager.runtimeAvailable() || this.manager.list().some(other => other.id !== id && liveConsole(other) && (sessionOf(other)?.toLowerCase() === sessionId.toLowerCase() || other.command.toLowerCase().includes(sessionId.toLowerCase())))) return { row, state: { ...state, reason: "conflicting_or_unavailable_host" } };
