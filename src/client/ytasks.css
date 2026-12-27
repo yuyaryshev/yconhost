@@ -75,7 +75,14 @@
 .ytasks-table .ytasks-assignee-column { width: 17%; }
 .ytasks-table thead th:nth-last-child(3) { width: 14%; }
 .ytasks-table thead th:nth-last-child(2) { width: 194px; }
-.ytasks-table thead th:last-child { width: 168px; }
+.ytasks-table thead th:last-child { width: 230px; }
+.ytasks-row-actions, .ytasks-ringing { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ytasks-row-actions .ytasks-accept { width: 88px; }
+.ytasks-alert { width: 116px; padding: 4px; }
+.ytasks-alert[data-mode="once"] { color: var(--info); border-color: currentColor; }
+.ytasks-alert[data-mode="repeat"], .ytasks-ringing { color: var(--warning); }
+.ytasks-alert[data-mode="repeat"] { border-color: currentColor; }
+.ytasks-ringing { gap: 12px; }
 .ytasks-done-mode { width: 208px; max-width: 100%; cursor: pointer; }
 .ytasks-done-mode:not([data-mode="hide"]) { border-color: var(--success); }
 .ytasks-assignee th { background: var(--surface-bg-hover); padding: 4px 18px; font-weight: 600; }

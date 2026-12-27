@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
+import { inWork, useTaskAlerts, type UpdatePage } from "./ytasksAlerts.js";
 import { acceptanceControl, acceptanceDelay, autoConfirmDelay, boardStart, byAssignee, doneLabel, draftControls, duration, nextMode, type DoneMode } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
@@ -216,6 +217,13 @@ function DraftActions({ task, action, refresh }: {
   </div>;
 }
 
+const readUpdate = (after: number, signal: AbortSignal) => invoke<UpdatePage>("read", { view: "updates", after, timeoutMs: 55000 }, signal);
+const alertLabels = {
+  off: ["Оповестить", "Без звука. Включить однократное оповещение"],
+  once: ["Один раз", "Однократно. Включить повтор каждые 5 минут в течение часа"],
+  repeat: ["Каждые 5 мин", "Каждые 5 минут в течение часа. Выключить оповещение"]
+};
+
 const boardDate = new Intl.DateTimeFormat("ru", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 function BoardTime({ task, now }: { task: TaskRow; now: number }) {
   if (task.status === "draft") return <span className="ytasks-draft-time">{draftTiming(task)}</span>;
@@ -231,6 +239,7 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
   dialog: Store; onOpen: (id: number) => void; onConsole: (id: string) => void; groupByAssignee?: boolean;
 }) {
   const columnCount = groupByAssignee ? 5 : 6;
+  const alerts = useTaskAlerts(readUpdate);
   const open = dialog.useState("open");
   const [q, setQ] = useState(""); const [debounced, setDebounced] = useState("");
   const [project, setProject] = useState(""); const [status, setStatus] = useState(""); const [assigneeId, setAssignee] = useState("");
@@ -263,6 +272,12 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
       <button className="secondary-button" onClick={() => { setShowInbox(value => !value); action.clearError(); }}>{showInbox ? "Все задачи" : "Уведомления"}</button>
       <DialogDismiss className="icon-button" aria-label="Закрыть доску">&times;</DialogDismiss>
     </div>
+    {Object.entries(alerts.watches).map(([id, watch]) => watch.started !== undefined ?
+      <div key={id} className="ytasks-ringing">
+        <button className="ytasks-text-button" onClick={() => onOpen(+id)}>Задача №{id}</button>
+        <span>{watch.mode === "repeat" ? "Оповещения до " + time(new Date(watch.started + 3600000).toISOString()) : "Оповещение"}</span>
+        <button className="secondary-button" onClick={() => alerts.stop(+id)}>Выключить</button>
+      </div> : null)}
     {showInbox ? <>
       {inbox.error || action.error ? <p role="alert" className="form-error">{inbox.error || action.error}</p> : !inbox.data ? <p role="status">Загрузка...</p> : null}
       <ol className="ytasks-notifications">{inbox.data?.items.map(item => <li key={item.id}><button className="ytasks-title-link" onClick={() => onOpen(item.taskId)}><span>#{item.taskId}</span>{item.text}</button><time dateTime={item.createdAt} title={fullTime(item.createdAt)}>{time(item.createdAt)}</time>{item.readAt ? <small>Прочитано</small> : <button className="secondary-button" disabled={action.busy} onClick={() => void action.send<{ ok: true }>({ action: "ack", notificationId: item.id }).then(result => { if (result) setVersion(value => value + 1); })}>Отметить прочитанным</button>}</li>)}</ol>
@@ -315,18 +330,22 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
               {groupByAssignee ? <tr className="ytasks-assignee"><th colSpan={columnCount}>
                 <ActorLink actor={group[0].assignee} onConsole={onConsole} /> <small>({group.length})</small>
               </th></tr> : null}
-              {group.map(task => (
-                <tr key={task.id} data-task-id={task.id} data-status={task.status}>
+              {group.map(task => {
+                const mode = alerts.watches[task.id]?.mode ?? "off";
+                return <tr key={task.id} data-task-id={task.id} data-status={task.status}>
                   <td><button className="ytasks-title-link" onClick={() => onOpen(task.id)}><span>#{task.id}</span>{task.title}</button></td>
                   <td>{task.reporter.name}</td>
                   {!groupByAssignee ? <td><ActorLink actor={task.assignee} onConsole={onConsole} /></td> : null}
                   <td><Status task={task} /></td><td><BoardTime task={task} now={now} /></td>
-                  <td>
+                  <td><div className="ytasks-row-actions">
                     {!error && acceptanceControl(task) ? <BoardAcceptance task={task} refresh={() => setVersion(v => v + 1)} /> : null}
                     {!error && task.status === "draft" ? <DraftActions task={task} action={draftAction} refresh={() => setVersion(v => v + 1)} /> : null}
-                  </td>
-                </tr>
-              ))}
+                    {inWork(task.status) && Number.isSafeInteger(data.cursor) ?
+                      <button className="secondary-button ytasks-alert" data-mode={mode} title={alertLabels[mode][1]}
+                        onClick={() => alerts.cycle(task.id, data.cursor)}>{alertLabels[mode][0]}</button> : null}
+                  </div></td>
+                </tr>;
+              })}
             </React.Fragment>) : null}
           </tbody>;
         })}
