@@ -232,7 +232,9 @@ export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOp
   return <Dialog store={dialog} className="dialog ytasks-dialog ytasks-board" backdrop={<div className="backdrop" />}>
     <div className="ytasks-title">
       <DialogHeading className="dialog-title">YTasks <span>{showInbox ? "Уведомления" : "Все задачи"}</span></DialogHeading>
-      {!showInbox ? <button className="secondary-button ytasks-done-mode" data-mode={doneMode} onClick={() => { setDoneMode(nextMode); setOffset(0); }}>{doneLabel(doneMode)}</button> : null}
+      {!showInbox ? <button className="secondary-button ytasks-done-mode" data-mode={doneMode}
+        title="Задачи со статусами «Готово» и «Отменена»"
+        onClick={() => { setDoneMode(nextMode); setOffset(0); }}>{doneLabel(doneMode)}</button> : null}
       <button className="secondary-button" onClick={() => { setShowInbox(value => !value); action.clearError(); }}>{showInbox ? "Все задачи" : "Уведомления"}</button>
       <DialogDismiss className="icon-button" aria-label="Закрыть доску">&times;</DialogDismiss>
     </div>
