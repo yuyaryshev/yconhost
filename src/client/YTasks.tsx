@@ -12,7 +12,7 @@ type WriteVerb = "act" | "blocked-by" | DraftVerb;
 const boardGroups = [["ordinary", "Codexes"], ["lite", "Symcode Lite"]] as const;
 const statuses: Record<string, string> = { draft: "\u270e", queued: "\u25f7", running: "\u25d4", waiting: "?", review: "\u25c7", done: "\u2713", cancelled: "\u00d7", blocked: "!" };
 const occupancyLabels: Record<TaskOccupancy, string> = { sleeping: "Спит", free: "Свободен", busy: "Занят", draft: "Draft", unknown: "Занятость неизвестна" };
-const actionNames: Record<string, string> = { claim: "Взять задачу", progress: "Обновить прогресс", submit: "Сдать результат", accept: "Принять", return: "Вернуть на доработку", cancel: "Отменить задачу" };
+const actionNames: Record<string, string> = { claim: "Взять задачу", progress: "Обновить прогресс", submit: "Сдать результат", return: "Вернуть на доработку", cancel: "Отменить задачу" };
 const blockNames: Record<string, string> = { Question: "Ждать ответа", AnotherTask: "Ждать задачу", Time: "Ждать до даты" };
 const historyNames: Record<string, string> = { ...actionNames, message: "Сообщение", resumed: "Работа возобновлена", create: "Создание" };
 
@@ -158,13 +158,14 @@ type Acceptance = NonNullable<ReturnType<typeof acceptanceControl>>;
 function AcceptanceButton({ control, disabled, onAction }: {
   control: Acceptance; disabled: boolean; onAction: (name: Acceptance["action"]) => void;
 }) {
-  const { action, deadline } = control;
+  const { action, deadline, label } = control;
   const pending = deadline !== null;
+  const cancelLabel = label === "Закрыть" ? "Отменить закрытие" : "Отменить приёмку";
   return <button type="button" className="secondary-button ytasks-quick-accept ytasks-accept"
     data-pending={pending} disabled={disabled} onClick={() => onAction(action)}
-    title={pending ? "Отменить приёмку до " + new Date(deadline).toLocaleTimeString("ru") : "Принять через 15 секунд"}>
+    title={pending ? cancelLabel + " до " + new Date(deadline).toLocaleTimeString("ru") : label + " через 15 секунд"}>
     {pending ? <TimedFill key={deadline} period={acceptanceDelay} remaining={deadline - Date.now()} /> : null}
-    {pending ? "Отменить" : "Принять"}
+    {pending ? "Отменить" : label}
   </button>;
 }
 
@@ -321,7 +322,7 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
                   {!groupByAssignee ? <td><ActorLink actor={task.assignee} onConsole={onConsole} /></td> : null}
                   <td><Status task={task} /></td><td><BoardTime task={task} now={now} /></td>
                   <td>
-                    {!error && task.status === "review" ? <BoardAcceptance task={task} refresh={() => setVersion(v => v + 1)} /> : null}
+                    {!error && acceptanceControl(task) ? <BoardAcceptance task={task} refresh={() => setVersion(v => v + 1)} /> : null}
                     {!error && task.status === "draft" ? <DraftActions task={task} action={draftAction} refresh={() => setVersion(v => v + 1)} /> : null}
                   </td>
                 </tr>
@@ -396,10 +397,10 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     if (name === "message") setDraft("");
     else { setText(""); setMode(""); setDone(""); setTotal(""); }
   }
-  function reviewActions(position: "top" | "bottom") {
-    if (!review) return null;
+  function completionActions(position: "top" | "bottom") {
+    if (!enabled) return null;
     const accept = acceptanceControl(task);
-    const sendBack = task.allowedActions.includes("return");
+    const sendBack = review && task.allowedActions.includes("return");
     if (!accept && !sendBack) return null;
     if (sendBack && returnAt === position) return <form className="ytasks-review" onSubmit={event => { event.preventDefault(); void submit("return"); }}>
       <textarea autoFocus required aria-label="Что доработать" placeholder="Что нужно доработать?" rows={2} readOnly={action.busy} value={comment} onChange={event => setComment(event.target.value)} />
@@ -415,7 +416,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     <div className="ytasks-title"><DialogHeading className="dialog-title"><span>#{taskId}</span>{task?.title ?? "Задача"}</DialogHeading>{task ? <Status task={task} /> : null}<DialogDismiss className="icon-button" aria-label="Закрыть задачу">&times;</DialogDismiss></div>
     {read.error ? <p role="alert" className="form-error">{read.error}</p> : !task ? <p role="status">Загрузка...</p> : null}
     {task && detail ? <>
-      {reviewActions("top")}
+      {completionActions("top")}
       {task.status === "draft" ? <div className="ytasks-draft-bar">
         {enabled ? <DraftActions task={task} action={action} refresh={result => {
           if (result) setUpdated(result);
@@ -450,7 +451,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
         <History events={events.data?.events ?? [...detail.events].reverse()} />
         {events.data && events.data.total > events.data.limit ? <div className="ytasks-footer"><button disabled={!historyOffset} onClick={() => setHistoryOffset(Math.max(0, historyOffset - 30))}>Новее</button><button disabled={historyOffset + 30 >= events.data.total} onClick={() => setHistoryOffset(historyOffset + 30)}>Старее</button></div> : null}
       </details>
-      {reviewActions("bottom")}
+      {completionActions("bottom")}
       {!review && (allowed.length || blocks.length) ? <form className="ytasks-action" onSubmit={event => { event.preventDefault(); void submit(selected); }}>
         <label>Действие<select value={selected} disabled={action.busy} onChange={event => { setMode(event.target.value); setText(""); action.clearError(); }}><option value="">Выбрать</option>{allowed.map(value => <option key={value} value={value}>{actionNames[value]}</option>)}{blocks.length ? <optgroup label="Ожидание">{blocks.map(value => <option key={value} value={value}>{blockNames[value]}</option>)}</optgroup> : null}</select></label>
         {selected === "AnotherTask" ? <label>Номер задачи<input required min={1} type="number" value={text} onChange={event => setText(event.target.value)} /></label> : null}

@@ -37,15 +37,16 @@ export function duration(startedAt: string, now: number) {
 export const acceptanceDelay = 15_000;
 
 export function acceptanceControl(task: TaskRow) {
-  if (task.type !== "ordinary" || task.status !== "review") return;
+  if (task.type !== "ordinary" || !["review", "queued", "running", "waiting", "blocked"].includes(task.status)) return;
+  const label = task.status === "review" ? "Принять" : "Закрыть";
   if (task.acceptAt != null) {
     const deadline = Date.parse(task.acceptAt);
     if (Number.isFinite(deadline) && task.allowedActions.includes("cancelAccept")) {
-      return { action: "cancelAccept", deadline } as const;
+      return { action: "cancelAccept", deadline, label } as const;
     }
     return;
   }
-  if (task.allowedActions.includes("accept")) return { action: "accept", deadline: null } as const;
+  if (task.allowedActions.includes("accept")) return { action: "accept", deadline: null, label } as const;
 }
 
 export const autoConfirmDelay = 90_000;

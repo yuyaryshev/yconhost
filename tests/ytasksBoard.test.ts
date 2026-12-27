@@ -30,12 +30,24 @@ it("restores a server-scheduled acceptance from a fresh read and obeys permissio
   const task = row(1, "A", "agent");
   const acceptAt = "2026-12-27T08:00:15.050Z";
   const pending = { ...task, acceptAt, allowedActions: ["message", "cancelAccept"] };
-  expect(acceptanceControl(pending)).toEqual({ action: "cancelAccept", deadline: Date.parse(acceptAt) });
+  expect(acceptanceControl(pending)).toEqual({ action: "cancelAccept", deadline: Date.parse(acceptAt), label: "Принять" });
   expect(acceptanceControl({ ...pending, allowedActions: ["accept"] })).toBeUndefined();
   expect(acceptanceControl({ ...pending, type: "lite" })).toBeUndefined();
   expect(acceptanceControl({ ...pending, status: "done" })).toBeUndefined();
   expect(acceptanceControl({ ...pending, acceptAt: null })).toBeUndefined();
-  expect(acceptanceControl({ ...task, acceptAt: null })).toEqual({ action: "accept", deadline: null });
+  expect(acceptanceControl({ ...task, acceptAt: null })).toEqual({ action: "accept", deadline: null, label: "Принять" });
+});
+
+it.each(["queued", "running", "waiting", "blocked"])("only offers authorized closing and undo for %s", status => {
+  const task = { ...row(1, "A", "owner"), status };
+  expect(acceptanceControl(task)).toEqual({ action: "accept", deadline: null, label: "Закрыть" });
+  expect(acceptanceControl({ ...task, allowedActions: ["message", "cancel"] })).toBeUndefined();
+  expect(acceptanceControl({ ...task, type: "lite" })).toBeUndefined();
+  const acceptAt = "2026-12-27T08:00:15.050Z";
+  const pending = { ...task, acceptAt, allowedActions: ["cancelAccept"] };
+  expect(acceptanceControl(pending)).toEqual({ action: "cancelAccept", deadline: Date.parse(acceptAt), label: "Закрыть" });
+  expect(acceptanceControl({ ...pending, allowedActions: ["accept"] })).toBeUndefined();
+  expect(acceptanceControl({ ...pending, acceptAt: "invalid" })).toBeUndefined();
 });
 
 it("groups visible ordinary tasks by agent across projects without empty subgroups", () => {
@@ -52,7 +64,7 @@ it("separates same-named Lite modules by project and does not expose ordinary ac
   const ordinary = row(4, "A", "agent");
   expect(acceptanceControl(ordinary)?.action).toBe("accept");
   expect(acceptanceControl({ ...ordinary, allowedActions: ["message"] })).toBeUndefined();
-  expect(acceptanceControl({ ...ordinary, status: "running" })).toBeUndefined();
+  expect(acceptanceControl({ ...ordinary, status: "cancelled" })).toBeUndefined();
 });
 
 it("adds the Russian day and month only after local midnight, including across years", () => {
