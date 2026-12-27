@@ -246,7 +246,11 @@ export function YTasksBoard({ dialog, onOpen, onConsole }: { dialog: Store; onOp
     </> : <>
     <div className="ytasks-filters">
       <input type="search" aria-label="Поиск задач" placeholder="Поиск задач" value={q} onChange={event => setQ(event.target.value)} />
-      <select aria-label="Проект" value={project} onChange={event => setFilter(event.target.value, setProject)}><option value="">Все проекты</option>{options?.projects.map(item => <option key={item}>{item}</option>)}</select>
+      <select aria-label="Проект" value={project} onChange={event => setFilter(event.target.value, setProject)}>
+        <option value="">Все проекты</option>
+        {project && !options?.projects.includes(project) ? <option value={project}>{project}</option> : null}
+        {options?.projects.map(item => <option key={item}>{item}</option>)}
+      </select>
       <select aria-label="Статус" value={status} onChange={event => setFilter(event.target.value, setStatus)}><option value="">Все статусы</option>{options?.statuses.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}</select>
       <select aria-label="Исполнитель" value={assigneeId} onChange={event => setFilter(event.target.value, setAssignee)}><option value="">Все исполнители</option>{options?.actors.map(actor => <option key={actor.id} value={actor.id}>{actor.name}</option>)}</select>
       {data?.allowedActions.includes("create") ? <button className="secondary-button ytasks-accent" onClick={() => { action.clearError(); setCreating(value => !value); }}>+ Новая задача</button> : null}
