@@ -45,6 +45,17 @@ it("counts down the server deadline over three minutes without negative or extra
   expect(draftCountdown(180000, 180001)).toBe("0:00");
 });
 
+it("allows editing active and paused drafts only when granted, including a full description reset", () => {
+  for (const autoConfirmAt of [null, "2026-12-29T14:03:00Z"]) {
+    const task = { ...row(1, "A", "agent"), status: "draft", allowedActions: ["edit"], autoConfirmAt };
+    expect(canEditTask(task)).toBe(true);
+    expect(canEditTask({ ...task, allowedActions: ["message"] })).toBe(false);
+    expect(canEditTask({ ...task, type: "lite" })).toBe(false);
+    const original = { ...task, title: "Title", description: "Replace me" };
+    expect(editChanges({ original, title: original.title, description: "" }, original)).toEqual({ description: "" });
+  }
+});
+
 it("only edits authorized ordinary queued tasks and never includes untouched fields on conflict", () => {
   const task = { ...row(1, "A", "agent"), status: "queued", allowedActions: ["edit"] };
   expect(canEditTask(task)).toBe(true);

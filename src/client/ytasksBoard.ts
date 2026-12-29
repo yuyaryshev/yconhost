@@ -1,7 +1,7 @@
 import type { TaskRow } from "../shared/ytasks.js";
 
 export function canEditTask(task: TaskRow) {
-  return task.type === "ordinary" && task.status === "queued" && task.allowedActions.includes("edit");
+  return task.type === "ordinary" && (task.status === "draft" || task.status === "queued") && task.allowedActions.includes("edit");
 }
 
 type EditableFields = Pick<TaskRow, "title" | "description">;

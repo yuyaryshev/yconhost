@@ -247,7 +247,7 @@ function DraftTime({ task }: { task: TaskRow }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [deadline]);
-  if (!deadline) return <span className="ytasks-draft-time">Автоподтверждение на паузе</span>;
+  if (!deadline) return <span className="ytasks-draft-time" title="Правки и сообщения не снимают паузу">Автоподтверждение на паузе</span>;
   return <span className="ytasks-draft-time" title={"Автоподтверждение в " + new Date(deadline).toLocaleTimeString("ru")}>
     Автоподтверждение через <strong>{draftCountdown(deadline, now)}</strong>
   </span>;
