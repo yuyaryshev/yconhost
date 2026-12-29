@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import JSON5 from "json5";
 import { resolveConsoleBackground } from "../shared/colors.js";
-import { isTempProject, TEMP_PROJECT } from "../shared/consoleProjects.js";
+import { defaultInputPanelOpen, isTempProject, TEMP_PROJECT } from "../shared/consoleProjects.js";
 import type { ConsoleManager } from "./consoleManager.js";
 import { FolderRunner } from "./folderRunner.js";
 import { defaultFolderFields, type FolderCapabilities, type FolderConfig, type FolderField, type FolderInfo, type FolderItem } from "./folderTypes.js";
@@ -71,7 +71,7 @@ export class FolderService {
 
   private async configureNow(config: FolderConfig, mode: ConfigureMode): Promise<FolderInfo> {
     if (this.disposed) throw new Error("Folder service stopped");
-    for (const key of ["gatherErrors", "closeRemoves", "confirmed"] as const) if (config[key] !== undefined && typeof config[key] !== "boolean") throw new Error(`${key} must be a boolean`);
+    for (const key of ["gatherErrors", "inputPanelOpen", "closeRemoves", "confirmed"] as const) if (config[key] !== undefined && typeof config[key] !== "boolean") throw new Error(`${key} must be a boolean`);
     if (typeof config.name !== "string" || !config.name.trim()) throw new Error("Folder name is required");
     const existing = this.states.get(config.name.trim().toLowerCase());
     if (mode === "create" && existing) throw new Error(`Folder "${existing.info.name}" already exists`);
@@ -79,6 +79,7 @@ export class FolderService {
     if (config.id && existing?.info.id !== config.id) throw new Error("Folder identity mismatch");
     const info: FolderInfo = { ...existing?.info, ...config, name: existing?.info.name ?? config.name.trim(), id: existing?.info.id ?? crypto.randomUUID(),
       intervalSeconds: config.intervalSeconds ?? existing?.info.intervalSeconds ?? 60,
+      inputPanelOpen: config.inputPanelOpen ?? existing?.info.inputPanelOpen ?? defaultInputPanelOpen(config.name),
       gatherErrors: config.gatherErrors ?? existing?.info.gatherErrors ?? true, capabilities: { ...editable } };
     if (!["manual", "my_wins", "scripted"].includes(info.type)) throw new Error("Unknown folder type");
     if (isTempProject(info.name) && info.type !== "manual" && info.type !== existing?.info.type) throw new Error("Temp is reserved for the built-in manual folder");
@@ -285,6 +286,7 @@ export class FolderService {
   dispose(): void { this.disposed = true; for (const state of this.states.values()) this.stopState(state); }
 
   private addState(info: FolderInfo): void {
+    info.inputPanelOpen ??= defaultInputPanelOpen(info.name);
     const state: State = { info, queue: Promise.resolve() };
     this.states.set(info.name.toLowerCase(), state);
     this.manager.setFolderState(info);

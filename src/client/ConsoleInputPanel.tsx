@@ -5,26 +5,28 @@ import type { ConsoleWriteResult } from "../server/consoleInput.js";
 import { requestJson } from "./FolderDialogs.js";
 import { blocksDirectInput, panelPaste, unlockDuration } from "./terminalInput.js";
 
-type Panel = { open: boolean; until: number; startedAt?: string };
+type Panel = { open?: boolean; until: number; startedAt?: string };
 
-export function useInputPanel(id: string, startedAt?: string) {
+export function useInputPanel(id: string, folderOpen: boolean, startedAt?: string) {
   const key = "yconhost-input-panel:" + id;
   const [panels, setPanels] = useState<Record<string, Panel>>({});
   const current = panels[id];
-  const open = current?.open ?? localStorage.getItem(key) === "true";
+  const saved = localStorage.getItem(key);
+  const open = current?.open ?? (saved === null ? folderOpen : saved === "true");
   const until = current && current.startedAt === startedAt ? current.until : 0;
   const unlocked = until > Date.now();
   // xterm's listener lives for the whole run, independent of panel changes.
   const gate = useRef({ open, until });
   gate.current = { open, until };
-  function update(open: boolean, until = 0) {
+  function update(open: boolean | undefined, until = 0) {
     setPanels(previous => ({ ...previous, [id]: { open, until, startedAt } }));
   }
   useEffect(() => {
     if (!unlocked) return;
-    const timer = window.setTimeout(() => update(true), Math.max(0, until - Date.now()));
+    if (!open) { update(current?.open); return; }
+    const timer = window.setTimeout(() => update(current?.open), Math.max(0, until - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [id, until, unlocked]);
+  }, [id, until, unlocked, open]);
   return {
     open, until, unlocked,
     blocks: (data: string) => blocksDirectInput(gate.current.open, gate.current.until, data),
@@ -32,7 +34,7 @@ export function useInputPanel(id: string, startedAt?: string) {
       update(!open);
       localStorage.setItem(key, String(!open));
     },
-    toggleLock: () => update(true, unlocked ? 0 : Date.now() + unlockDuration)
+    toggleLock: () => update(current?.open, unlocked ? 0 : Date.now() + unlockDuration)
   };
 }
 

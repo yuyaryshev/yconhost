@@ -25,6 +25,7 @@ export interface FolderConfig {
   scriptPath?: string;
   intervalSeconds?: number;
   gatherErrors?: boolean;
+  inputPanelOpen?: boolean;
   closeRemoves?: boolean;
   confirmed?: boolean;
 }

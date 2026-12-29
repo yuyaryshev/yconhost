@@ -15,7 +15,7 @@ import { codexThreadLink, launchesCodex } from "./codexThreadLink.js";
 import { ConsoleInputPanel, useInputPanel } from "./ConsoleInputPanel.js";
 import { unreadCards } from "./cards.js";
 import { readableForeground } from "../shared/colors.js";
-import { isTempProject } from "../shared/consoleProjects.js";
+import { defaultInputPanelOpen, isTempProject } from "../shared/consoleProjects.js";
 import { matchesTag } from "../shared/consoleTags.js";
 import type { NativeWindowState, ProjectSummary } from "../server/types.js";
 import type { FolderCapabilities } from "../server/folderTypes.js";
@@ -569,6 +569,7 @@ function App() {
                 consoleRecord={selected}
                 toolbarHost={toolbarHost}
                 inputDock={inputDock}
+                inputPanelOpen={projectInfos.find(item => item.name === selected.project)?.inputPanelOpen ?? defaultInputPanelOpen(selected.project)}
                 scrollRef={scrollRef}
                 debugMode={debugMode}
                 theme={theme}
@@ -1087,6 +1088,7 @@ function TerminalPane({
   consoleRecord,
   toolbarHost,
   inputDock,
+  inputPanelOpen,
   scrollRef,
   debugMode,
   theme,
@@ -1103,6 +1105,7 @@ function TerminalPane({
   consoleRecord: ConsoleRecord;
   toolbarHost: HTMLDivElement | null;
   inputDock: HTMLDivElement | null;
+  inputPanelOpen: boolean;
   scrollRef: React.RefObject<HTMLDivElement | null>;
   debugMode: boolean;
   theme: AppTheme;
@@ -1142,7 +1145,7 @@ function TerminalPane({
   const canRestart = !isReadonly && consoleRecord.status !== "idle" && consoleRecord.status !== "exited";
   const terminalBackground = consoleRecord.backgroundColor?.[theme] ?? terminalThemes[theme].background;
   const codexGuiUrl = codexThreadLink(consoleRecord);
-  const panel = useInputPanel(consoleRecord.id, consoleRecord.lastStartedAt);
+  const panel = useInputPanel(consoleRecord.id, inputPanelOpen, consoleRecord.lastStartedAt);
   const hasInput = !isReadonly && !consoleRecord.runtimeAgent;
   const pinned = <PinnedText key={`pinned-${consoleRecord.id}`} consoleId={consoleRecord.id} cwd={consoleRecord.cwd} text={consoleRecord.pinned_text} variables={consoleRecord.pinnedVariables} />;
 

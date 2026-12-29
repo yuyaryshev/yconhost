@@ -54,6 +54,37 @@ describe("Generic folders", () => {
     return { scriptPath, dataFile };
   }
 
+  it("inherits input panel defaults in legacy and new folders and persists explicit changes", async () => {
+    const { scriptPath } = await source("Codexes");
+    const legacy = folders.store.listManagedProjects().find(project => project.name === "Codexes")!;
+    delete legacy.inputPanelOpen;
+    folders.store.saveProject(legacy);
+    folders.dispose();
+    folders = new FolderService(manager);
+    app = createApp(manager, { folders });
+    expect(folders.get("codexes").inputPanelOpen).toBe(true);
+    expect((await folders.createManual("agents_TEMP")).inputPanelOpen).toBe(true);
+    expect(folders.get("Default").inputPanelOpen).toBe(false);
+    expect(folders.get("Temp").inputPanelOpen).toBe(false);
+
+    const projects = await request(app).get("/api/projects").expect(200);
+    expect(projects.body.projects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "Codexes", inputPanelOpen: true }),
+      expect.objectContaining({ name: "agents_TEMP", inputPanelOpen: true })
+    ]));
+    await request(app).put("/api/projects/agents_TEMP/settings").send({ inputPanelOpen: "false" }).expect(400);
+    await request(app).put("/api/projects/agents_TEMP/settings").send({ inputPanelOpen: false }).expect(200);
+    await request(app).put("/api/projects/Codexes/settings").send({ inputPanelOpen: false }).expect(200);
+    await request(app).put("/api/projects/Default/settings").send({ inputPanelOpen: true }).expect(200);
+    await folders.configure({ name: "Codexes", type: "scripted", scriptPath, intervalSeconds: 0 });
+    folders.dispose();
+    folders = new FolderService(manager);
+    expect(folders.get("Codexes").inputPanelOpen).toBe(false);
+    expect(folders.get("AGENTS_TEMP").inputPanelOpen).toBe(false);
+    expect(folders.get("Default").inputPanelOpen).toBe(true);
+    expect(factory.sessions).toHaveLength(0);
+  });
+
   it("uses independent JS files, retains slots and defaults to name/description without defineFields", async () => {
     const one = await source();
     await source("other");

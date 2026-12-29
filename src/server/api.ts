@@ -126,7 +126,7 @@ export function createApp(manager: ConsoleManager, options: { folders?: FolderSe
     if (warning && args.confirmSourceWrite !== true) throw new Error(`${warning} To intentionally modify the file through MCP, pass confirmSourceWrite=true.`);
     return operation();
   };
-  const configProperties = { name: string, type: { type: "string", enum: ["manual", "my_wins", "scripted"] }, scriptPath: string, projectPath: string, intervalSeconds: { type: "number", minimum: 0, maximum: 86400 }, gatherErrors: boolean, closeRemoves: boolean, confirmed: boolean };
+  const configProperties = { name: string, type: { type: "string", enum: ["manual", "my_wins", "scripted"] }, scriptPath: string, projectPath: string, intervalSeconds: { type: "number", minimum: 0, maximum: 86400 }, gatherErrors: boolean, inputPanelOpen: boolean, closeRemoves: boolean, confirmed: boolean };
   const tags = { type: "array", items: string };
   const consoleProperties = { name: string, tags, project: { ...string, default: TEMP_PROJECT, description: "Omit or leave blank for Temp. Otherwise an existing manual folder name is required." }, cwd: string, command: string, pinned_text: { ...string, maxLength: 65536, description: "Pinned plain text above the terminal; {{work_dir}} expands to cwd. Windows paths copy on click." }, shell: string, args: { type: "array", items: string }, noRun: boolean, persistent: boolean, ansiParserEnabled: boolean };
   const descriptors: Array<{ name: string; description: string; properties: object; required?: string[]; run: (args: any) => unknown }> = [

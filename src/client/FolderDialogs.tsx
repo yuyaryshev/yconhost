@@ -3,6 +3,7 @@ import { Button, Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@a
 import { HexColorInput, HexColorPicker } from "react-colorful";
 import { colorHex, resolveConsoleBackground, standardColors, terminalColorPresets } from "../shared/colors.js";
 import type { FolderConfig, FolderField, FolderInfo } from "../server/folderTypes.js";
+import { defaultInputPanelOpen } from "../shared/consoleProjects.js";
 
 type DialogStore = ReturnType<typeof useDialogStore>;
 type Theme = "dark" | "light";
@@ -130,6 +131,7 @@ export function FolderSettingsDialog({ dialog, project, onSaved }: { dialog: Dia
         {draft.type === "my_wins" ? <label>Project directory<input required value={draft.projectPath ?? ""} onChange={(event) => update("projectPath", event.target.value)} /></label> : null}
         {draft.type !== "manual" ? <label>Update interval (seconds; 0 = manual)<input type="number" min="0" max="86400" step="1" value={draft.intervalSeconds ?? 60} onChange={(event) => update("intervalSeconds", Number(event.target.value))} /></label> : null}
         <label className="checkbox-label"><input type="checkbox" checked={draft.gatherErrors !== false} onChange={(event) => update("gatherErrors", event.target.checked)} />Gather errors by default</label>
+        <label className="checkbox-label"><input type="checkbox" checked={draft.inputPanelOpen ?? defaultInputPanelOpen(draft.name)} onChange={(event) => update("inputPanelOpen", event.target.checked)} />Открывать «Поле ввода» по умолчанию</label>
         {draft.type === "manual" ? <label className="checkbox-label"><input type="checkbox" checked={draft.closeRemoves === true} onChange={(event) => update("closeRemoves", event.target.checked)} />Remove slot on Close</label> : null}
       </fieldset>
       {error ? <p className="form-error" role="alert">{error}</p> : null}

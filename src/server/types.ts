@@ -125,6 +125,7 @@ export interface ProjectSummary {
   capabilities?: FolderCapabilities;
   error?: string;
   gatherErrors: boolean;
+  inputPanelOpen?: boolean;
   isLarge: boolean;
   name: string;
   projectPath?: string;
@@ -141,6 +142,7 @@ export interface ManagedProject {
   scriptPath?: string;
   intervalSeconds?: number;
   closeRemoves?: boolean;
+  inputPanelOpen?: boolean;
   gatherErrors?: boolean;
   name: string;
   createdAt: string;

@@ -173,6 +173,7 @@ export class ConsoleManager {
         error: this.folders.get(name.toLowerCase())?.error,
         name,
         gatherErrors: this.gatherErrorsDefault(name),
+        inputPanelOpen: this.folders.get(name.toLowerCase())?.inputPanelOpen,
         projectPath: this.folders.get(name.toLowerCase())?.projectPath ?? consoles.find((row) => row.projectPath)?.projectPath,
         consoleCount: consoles.length,
         isLarge: consoles.length > 10,
