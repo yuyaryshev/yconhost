@@ -12,6 +12,7 @@ export type TaskRow = {
   startedAt: string | null; completedAt: string | null; classLikeId?: string;
   autoConfirmAt?: string | null;
   acceptAt?: string | null;
+  acceptActions?: string[];
   phase: string | null; url: string | null; allowedActions: string[];
   blockedBy: TaskBlock | null; allowedBlockReasons: BlockReason[];
   chatgpt?: ChatDestination & { state: string; conversationUrl?: string; detail?: string };

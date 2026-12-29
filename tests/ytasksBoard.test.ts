@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { acceptanceControl, autoConfirmDelay, boardStart, byAssignee, canEditTask, draftControls, draftCountdown, duration, editChanges, nextMode } from "../src/client/ytasksBoard.js";
+import { acceptanceControl, acceptActionItems, autoConfirmDelay, boardStart, byAssignee, canEditTask, draftControls, draftCountdown, duration, editChanges, nextMode } from "../src/client/ytasksBoard.js";
 import type { TaskRow } from "../src/shared/ytasks.js";
 
 const row = (id: number, project: string, name: string, classLikeId?: string) => ({
@@ -62,6 +62,19 @@ it("only edits authorized ordinary queued tasks and never includes untouched fie
   expect(editChanges({ ...edit, description: description + " " }, latest)).toBeUndefined();
   expect(editChanges({ ...edit, title: " " }, latest)).toBeUndefined();
   expect(editChanges({ ...edit, title: "x".repeat(251) }, latest)).toBeUndefined();
+});
+
+it("only offers the server's exact review actions before acceptance starts", () => {
+  const task = { ...row(1, "A", "agent"), allowedActions: ["accept", "runAcceptAction"],
+    acceptActions: ["Show", "  Agent: A & B\nnext  "] };
+  expect(acceptActionItems(task)).toEqual(["Show", "  Agent: A & B\nnext  "]);
+  expect(acceptActionItems({ ...task, acceptAt: null })).toEqual(task.acceptActions);
+  expect(acceptActionItems({ ...task, acceptAt: "2026-12-29T12:00:15Z" })).toEqual([]);
+  expect(acceptActionItems({ ...task, allowedActions: ["accept"] })).toEqual([]);
+  expect(acceptActionItems({ ...task, status: "running" })).toEqual([]);
+  expect(acceptActionItems({ ...task, type: "lite" })).toEqual([]);
+  expect(acceptActionItems({ ...task, acceptActions: undefined })).toEqual([]);
+  expect(acceptActionItems({ ...task, acceptActions: [] })).toEqual([]);
 });
 
 it("restores a server-scheduled acceptance from a fresh read and obeys permissions", () => {

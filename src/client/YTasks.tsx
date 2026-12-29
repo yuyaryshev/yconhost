@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { RotateCw, Zap } from "lucide-react";
-import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
+import { Ellipsis, RotateCw, Zap } from "lucide-react";
+import { Dialog, DialogDismiss, DialogHeading, Menu, MenuButton, MenuItem, MenuProvider, useDialogStore } from "@ariakit/react";
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
 import { inWork, repeatDuration, useTaskAlerts, type UpdatePage } from "./ytasksAlerts.js";
-import { acceptanceControl, acceptanceDelay, autoConfirmDelay, boardStart, byAssignee, canEditTask, doneLabel, draftControls, draftCountdown, duration, editChanges, nextMode, type DoneMode, type TaskEdit } from "./ytasksBoard.js";
+import { acceptanceControl, acceptanceDelay, acceptActionItems, autoConfirmDelay, boardStart, byAssignee, canEditTask, doneLabel, draftControls, draftCountdown, duration, editChanges, nextMode, type DoneMode, type TaskEdit } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
 type Store = ReturnType<typeof useDialogStore>;
@@ -178,6 +178,34 @@ function AcceptanceButton({ control, disabled, onAction }: {
   </button>;
 }
 
+function AcceptActionMenu({ task, action, refresh }: {
+  task: TaskRow; action: ReturnType<typeof useAction>; refresh: () => void;
+}) {
+  const [created, setCreated] = useState<number>();
+  const items = acceptActionItems(task);
+  if (!items.length) return null;
+  async function run(text: string) {
+    if (action.busy) return;
+    setCreated(undefined);
+    // Unlike accept, the response describes a new assignment, never the reviewed task.
+    const result = await action.send({ action: "runAcceptAction", taskId: task.id, expectedRevision: task.revision, text });
+    if (result) setCreated(result.task.id);
+    refresh();
+  }
+  return <>
+    <MenuProvider key={task.revision} placement="bottom-end">
+      <MenuButton className="icon-button ytasks-more" disabled={action.busy} title="Действия при приёмке" aria-label="Действия при приёмке">
+        <Ellipsis size={18} />
+      </MenuButton>
+      <Menu portal gutter={4} className="ytasks-accept-menu" unmountOnHide>
+        {items.map((text, index) => <MenuItem key={index} disabled={action.busy}
+          onClick={() => void run(text)}>{text}</MenuItem>)}
+      </Menu>
+    </MenuProvider>
+    {created != null ? <span role="status" className="ytasks-created">Создано поручение №{created}</span> : null}
+  </>;
+}
+
 function BoardAcceptance({ task, refresh }: { task: TaskRow; refresh: () => void }) {
   const action = useAction();
   // The act response can arrive before the board poll for this revision.
@@ -191,6 +219,7 @@ function BoardAcceptance({ task, refresh }: { task: TaskRow; refresh: () => void
   }
   return <>
     {control ? <AcceptanceButton control={control} disabled={action.busy} onAction={send} /> : null}
+    <AcceptActionMenu task={current} action={action} refresh={refresh} />
     {action.error ? <div className="form-error" role="alert">{action.error}</div> : null}
   </>;
 }
@@ -378,7 +407,7 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
                   {!groupByAssignee ? <td><ActorLink actor={task.assignee} onConsole={onConsole} /></td> : null}
                   <td><Status task={task} /></td><td><BoardTime task={task} now={now} /></td>
                   <td><div className="ytasks-row-actions">
-                    {!error && acceptanceControl(task) ? <BoardAcceptance task={task} refresh={() => setVersion(v => v + 1)} /> : null}
+                    {!error && (acceptanceControl(task) || acceptActionItems(task).length > 0) ? <BoardAcceptance task={task} refresh={() => setVersion(v => v + 1)} /> : null}
                     {!error && task.status === "draft" ? <DraftActions task={task} action={draftAction} refresh={() => setVersion(v => v + 1)} /> : null}
                     {inWork(task.status) && Number.isSafeInteger(data.cursor) ?
                       <button className="secondary-button ytasks-alert" data-mode={mode} title={alertLabels[mode][1]}
@@ -472,7 +501,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     if (!enabled) return null;
     const accept = acceptanceControl(task);
     const sendBack = review && task.allowedActions.includes("return");
-    if (!accept && !sendBack) return null;
+    if (!accept && !sendBack && !acceptActionItems(task).length) return null;
     if (sendBack && returnAt === position) return <form className="ytasks-review" onSubmit={event => { event.preventDefault(); void submit("return"); }}>
       <textarea autoFocus required aria-label="Что доработать" placeholder="Что нужно доработать?" rows={2} readOnly={action.busy} value={comment} onChange={event => setComment(event.target.value)} />
       <button type="submit" className="secondary-button ytasks-return" disabled={action.busy || !comment.trim()}>Вернуть на доработку</button>
@@ -480,6 +509,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     </form>;
     return <div className="ytasks-review">
       {accept ? <AcceptanceButton control={accept} disabled={action.busy} onAction={submit} /> : null}
+      <AcceptActionMenu task={task} action={action} refresh={() => setVersion(v => v + 1)} />
       {sendBack ? <button type="button" className="secondary-button ytasks-return" disabled={action.busy} onClick={() => { action.clearError(); setReturnAt(position); }}>Вернуть на доработку</button> : null}
     </div>;
   }

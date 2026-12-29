@@ -78,6 +78,29 @@
 .ytasks-table thead th:last-child { width: 230px; }
 .ytasks-row-actions, .ytasks-ringing { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .ytasks-row-actions .ytasks-accept { width: 88px; }
+.ytasks-more { align-self: center; }
+.ytasks-accept-menu {
+  z-index: 1010;
+  max-width: min(360px, calc(100vw - 24px));
+  max-height: min(50dvh, var(--popover-available-height, 50dvh));
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-bg);
+  color: var(--text);
+  font-size: 14px;
+  box-shadow: 0 8px 20px rgb(0 0 0 / 18%);
+}
+.ytasks-accept-menu [role="menuitem"] {
+  padding: 8px 10px;
+  border-radius: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.ytasks-accept-menu [data-active-item] { background: var(--surface-bg-hover); }
+.ytasks-created { order: 1; flex-basis: 100%; font-size: 13px; color: var(--success); }
 .ytasks-alert { width: 116px; padding: 4px; }
 .ytasks-alert[data-mode="once"] { color: var(--info); border-color: currentColor; }
 .ytasks-alert[data-mode="repeat"], .ytasks-ringing { color: var(--warning); }
