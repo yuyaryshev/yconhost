@@ -1436,12 +1436,14 @@ function TerminalPane({
           </button>
         </div>
         <div className="toolbar-main">
-          <div>
-            {isReadonly ? <span>{consoleRecord.name}</span> : consoleRecord.sourceKey !== undefined ? <button className="detail-title-button" disabled={consoleRecord.capabilities?.update === false || consoleRecord.orphaned} onClick={onEditConfig}>{consoleRecord.name}</button> : <EditableConsoleHeading consoleRecord={consoleRecord} onRename={onRename} />}
-            {consoleRecord.pendingRestart ? <span className="pending-restart" title="Launch settings changed">Restart pending</span> : null}
-            {consoleRecord.orphaned ? <span className="pending-restart">orphaned</span> : null}
+          <div className="console-heading">
+            <div className="console-heading-name" title={consoleRecord.name}>
+              {isReadonly ? <span>{consoleRecord.name}</span> : consoleRecord.sourceKey !== undefined ? <button className="detail-title-button" disabled={consoleRecord.capabilities?.update === false || consoleRecord.orphaned} onClick={onEditConfig}>{consoleRecord.name}</button> : <EditableConsoleHeading consoleRecord={consoleRecord} onRename={onRename} />}
+              {consoleRecord.pendingRestart ? <span className="pending-restart" title="Launch settings changed">Restart pending</span> : null}
+              {consoleRecord.orphaned ? <span className="pending-restart">orphaned</span> : null}
+            </div>
             <p>
-              <span>{consoleRecord.cwd}</span>
+              <span title={consoleRecord.cwd}>{consoleRecord.cwd}</span>
               {consoleRecord.pid ? <span className="meta-pill">PID {consoleRecord.pid}</span> : null}
             </p>
           </div>

@@ -90,6 +90,7 @@ textarea {
 
 .console-toolbar-slot {
   min-width: 0;
+  container-type: inline-size;
 }
 
 .sidebar {
@@ -523,9 +524,26 @@ h2 {
   min-width: 0;
 }
 
-.toolbar-main > div:first-child {
-  min-width: min(180px, 45%);
+.console-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 21px 20px;
+  min-width: 0;
   flex: 1;
+}
+
+.console-heading-name,
+.console-heading p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.console-heading-name > span,
+.console-heading p > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .detail-title-button {
@@ -544,34 +562,25 @@ h2 {
 }
 
 .detail-title-input {
-  width: min(520px, 52vw);
-  height: 30px;
+  width: 100%;
+  min-width: 0;
+  height: 21px;
   border: 1px solid var(--border-strong);
   border-radius: 4px;
-  padding: 3px 7px;
+  padding: 0 6px;
   color: var(--text);
   background: var(--surface-bg);
   font-size: 13px;
   font-weight: 700;
 }
 
-.toolbar p {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  max-width: 100%;
+.console-heading p {
   color: var(--text-muted);
   font-size: 12px;
 }
 
-.toolbar p > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .meta-pill {
+  flex: none;
   border: 1px solid var(--border);
   border-radius: 999px;
   padding: 1px 7px;
@@ -581,7 +590,9 @@ h2 {
 
 .toolbar-actions {
   display: flex;
+  flex: none;
   align-items: center;
+  align-content: center;
   flex-wrap: wrap;
   gap: 8px;
 }
@@ -639,6 +650,37 @@ h2 {
 .toolbar-actions > .menu-wrap > .project-menu-button {
   width: 32px;
   padding: 0;
+}
+
+/* Reserve action rows by available width, even for consoles with fewer actions. */
+@container (max-width: 1559px) {
+  .toolbar-actions { gap: 6px; font-size: 14px; }
+  .toolbar-actions > button,
+  .toolbar-actions > .toolbar-link { padding-inline: 6px; }
+}
+
+@container (max-width: 1419px) {
+  .toolbar { row-gap: 8px; }
+  .toolbar-main { display: contents; }
+  .toolbar-actions { grid-column: 1 / -1; }
+}
+
+@container (max-width: 959px) {
+  .toolbar-actions { min-height: 70px; }
+}
+
+@container (max-width: 600px) {
+  .toolbar { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container (max-width: 539px) {
+  .toolbar-actions { min-height: 108px; }
+}
+
+@container (max-width: 379px) {
+  .toolbar-actions { min-height: 146px; }
+  .toolbar .cards-toolbar { gap: 4px; }
+  .toolbar .cards-toolbar button { padding-inline: 5px; }
 }
 
 .cards-toolbar {
