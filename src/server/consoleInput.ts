@@ -35,8 +35,13 @@ export async function codexComposer(screen: TerminalScreen): Promise<ComposerScr
     // The configured status line can wrap at the session ID. Only inspect
     // the footer after the blank composer separator, never transcript text.
     const footer = lines.findIndex((line, y) => y >= Math.max(screen.rows - 5, prompt + 2, buffer.cursorY + 2) && !lines[y - 1]?.trim() && /\u00b7/.test(line));
-    const statusLine = footer < 0 ? "" : lines.slice(footer, -1).map(line => line.trim()).join("");
-    const status = /\u00b7\s*(Ready|Working|Thinking|Waiting|Running|Busy)$/i.exec(statusLine)?.[1].toLowerCase();
+    // YCodex hides the shortcuts row while composing. The status then ends
+    // on the very last row, including during YTasks' pre-Enter identity check.
+    const runStatus = /\u00b7\s*(Ready|Working|Thinking|Waiting|Running|Busy)$/i;
+    const statusEnd = footer === screen.rows - 1 || runStatus.test(lines.at(-1)!.trim())
+      ? screen.rows : screen.rows - 1;
+    const statusLine = footer < 0 ? "" : lines.slice(footer, statusEnd).map(line => line.trim()).join("");
+    const status = runStatus.exec(statusLine)?.[1].toLowerCase();
     const sessionId = /([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\s*\u00b7\s*[^\u00b7]+$/i.exec(statusLine)?.[1];
     const end = status || sessionId ? footer - 2 : screen.rows - 3;
     const ready = terminal.modes.bracketedPasteMode && prompt >= 0 && prompt <= end && end - prompt <= 12

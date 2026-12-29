@@ -685,6 +685,7 @@ h2 {
 }
 
 .console-scroll {
+  container-type: size;
   position: relative;
   min-height: 0;
   overflow: auto;
@@ -694,6 +695,17 @@ h2 {
 .terminal-stage {
   position: relative;
   background: var(--terminal-bg);
+}
+
+.terminal-layout:has(.input-panel) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100cqh;
+}
+.terminal-stage:has(.input-panel) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
 }
 
 .terminal-host {
@@ -735,6 +747,7 @@ h2 {
   font-size: 10px;
 }
 .input-panel {
+  margin-top: auto;
   height: 150px;
   display: grid;
   grid-template-rows: 26px minmax(0, 1fr) auto;

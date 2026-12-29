@@ -21,14 +21,17 @@ it.each([true, false])("refuses an unidentified draft without writing or clearin
   expect(writes).toEqual([]);
 });
 
-function draftFixture(initial = "personal draft") {
+function draftFixture(initial = "personal draft", hideShortcuts = false) {
   const writes: string[] = [];
   const state = { draft: initial, sessionId: crypto.randomUUID(), history: "" };
   return { writes, state, operation: {
     codex: true, data: "unrelated task", waitForUserConfirmation: false, timeoutMs: 120,
-    read: async () => ({ cols: 120, rows: 20, output: "\x1bc\x1b[?2004h" + state.history +
-      "\x1b[17;1H\u203a " + state.draft + "\x1b[19;1HGPT \u00b7 " + state.sessionId +
-      " \u00b7 Ready\x1b[17;" + (3 + state.draft.length) + "H" }),
+    read: async () => {
+      const row = hideShortcuts && state.draft ? 18 : 17;
+      return { cols: 120, rows: 20, output: "\x1bc\x1b[?2004h" + state.history +
+        "\x1b[" + row + ";1H\u203a " + state.draft + "\x1b[" + (row + 2) + ";1HGPT \u00b7 " + state.sessionId +
+        " \u00b7 Ready\x1b[" + row + ";" + (3 + state.draft.length) + "H" };
+    },
     write: async (data: string) => {
       writes.push(data);
       if (data === "\x15") state.draft = "";
@@ -38,6 +41,13 @@ function draftFixture(initial = "personal draft") {
     }
   }};
 }
+
+it("verifies the same session when YCodex hides the shortcuts row during automatic paste", async () => {
+  const { operation, state, writes } = draftFixture("", true);
+  const result = await writeConsoleText({ ...operation, automaticSessionId: state.sessionId });
+  expect(result.status).toBe("submitted");
+  expect(writes).toEqual(["\x1b[200~unrelated task\x1b[201~", "\r"]);
+});
 
 it("parks the local draft only for explicit submit, restores without Enter and does not expose it", async () => {
   const { operation, state, writes } = draftFixture();
