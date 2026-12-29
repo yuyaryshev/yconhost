@@ -18,7 +18,7 @@ rebuilt static stylesheet. Wider native screens/content can still scroll normall
 
 ## Shared Header and Scrolling Body
 
-The app uses two viewport rows: a fixed common header and one scrollable body.
+The app uses a fixed common header, one scrollable body and an optional input dock.
 The header contains the app controls, Cards filters, console name/path and console
 actions, in that order. TerminalPane portals its controls into the header so that
 the same component continues to own the cards/terminal state and actions.
@@ -28,6 +28,11 @@ Both columns move with the same scroll offset; neither has a separate vertical
 scroll container. Cards remain above the terminal. Project expansion and large
 card histories increase this shared body's content height, not the document's.
 The app shell is viewport-constrained, so there is no outer page scrollbar.
+
+The collapsed input tab occupies its own 20px bottom row, centered under the
+terminal column (full width on narrow screens). It never covers terminal output
+or scrolls with the body. The row takes no space when the input panel is open
+or unavailable. The expanded editor remains part of the terminal stage.
 
 On narrow screens, the header controls wrap and the body columns stack, retaining
 the same single scroll container. Modal dialogs remain outside the shell's
