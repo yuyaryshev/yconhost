@@ -182,23 +182,32 @@ function AcceptActionMenu({ task, action, refresh }: {
   task: TaskRow; action: ReturnType<typeof useAction>; refresh: () => void;
 }) {
   const [created, setCreated] = useState<number>();
+  const [openRevision, setOpenRevision] = useState<number>();
+  const [closing, setClosing] = useState(false);
   const items = acceptActionItems(task);
   if (!items.length) return null;
   async function run(text: string) {
-    if (action.busy) return;
+    if (action.busy || closing) return;
+    setClosing(true);
     setCreated(undefined);
+    // Send immediately, but absorb a second click before exposing the dialog or backdrop underneath.
+    const [result] = await Promise.all([
+      action.send({ action: "runAcceptAction", taskId: task.id, expectedRevision: task.revision, text }),
+      new Promise(resolve => setTimeout(resolve, 400))
+    ]);
+    setOpenRevision(undefined);
+    setClosing(false);
     // Unlike accept, the response describes a new assignment, never the reviewed task.
-    const result = await action.send({ action: "runAcceptAction", taskId: task.id, expectedRevision: task.revision, text });
     if (result) setCreated(result.task.id);
     refresh();
   }
   return <>
-    <MenuProvider key={task.revision} placement="bottom-end">
-      <MenuButton className="icon-button ytasks-more" disabled={action.busy} title="Действия при приёмке" aria-label="Действия при приёмке">
+    <MenuProvider open={openRevision === task.revision} setOpen={open => setOpenRevision(open ? task.revision : undefined)} placement="bottom-end">
+      <MenuButton className="icon-button ytasks-more" disabled={action.busy || closing} title="Действия при приёмке" aria-label="Действия при приёмке">
         <Ellipsis size={18} />
       </MenuButton>
       <Menu portal gutter={4} className="ytasks-accept-menu" unmountOnHide>
-        {items.map((text, index) => <MenuItem key={index} disabled={action.busy}
+        {items.map((text, index) => <MenuItem key={index} hideOnClick={false} disabled={action.busy || closing}
           onClick={() => void run(text)}>{text}</MenuItem>)}
       </Menu>
     </MenuProvider>
