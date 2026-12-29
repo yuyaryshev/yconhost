@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { acceptanceControl, boardStart, byAssignee, canEditTask, draftControls, duration, editChanges, nextMode } from "../src/client/ytasksBoard.js";
+import { acceptanceControl, autoConfirmDelay, boardStart, byAssignee, canEditTask, draftControls, draftCountdown, duration, editChanges, nextMode } from "../src/client/ytasksBoard.js";
 import type { TaskRow } from "../src/shared/ytasks.js";
 
 const row = (id: number, project: string, name: string, classLikeId?: string) => ({
@@ -15,15 +15,25 @@ it("cycles only the three server-side done modes", () => {
 });
 
 it("only offers authorized draft commands and never pauses an already paused timer", () => {
-  const start = "2026-12-27T12:01:30Z";
-  const task = { ...row(1, "A", "agent"), status: "draft", autoConfirmAt: start, allowedActions: ["confirm", "pauseAutoConfirm"] };
-  expect(draftControls(task)).toEqual({ confirm: true, pause: true, deadline: Date.parse(start) });
-  expect(draftControls({ ...task, autoConfirmAt: null })).toMatchObject({ confirm: true, pause: false });
-  expect(draftControls({ ...task, allowedActions: ["confirm"] })).toMatchObject({ confirm: true, pause: false });
+  const start = "2026-12-27T12:03:00Z";
+  const task = { ...row(1, "A", "agent"), status: "draft", autoConfirmAt: start, allowedActions: ["confirm", "pauseAutoConfirm", "resetAutoConfirm"] };
+  expect(draftControls(task)).toEqual({ confirm: true, pause: true, reset: true, deadline: Date.parse(start) });
+  expect(draftControls({ ...task, autoConfirmAt: null })).toMatchObject({ confirm: true, pause: false, reset: true });
+  expect(draftControls({ ...task, allowedActions: ["confirm"] })).toMatchObject({ confirm: true, pause: false, reset: false });
+  expect(draftControls({ ...task, allowedActions: ["resetAutoConfirm"], autoConfirmAt: null })).toMatchObject({ reset: true, confirm: false, pause: false });
   expect(draftControls({ ...task, allowedActions: ["message", "cancel"] })).toBeUndefined();
   expect(draftControls({ ...task, type: "lite" })).toBeUndefined();
   expect(draftControls({ ...task, status: "queued" })).toBeUndefined();
   expect(acceptanceControl(task)).toBeUndefined();
+});
+
+it("counts down the server deadline over three minutes without negative or extra seconds", () => {
+  expect(autoConfirmDelay).toBe(180000);
+  expect(draftCountdown(180000, -250)).toBe("3:00");
+  expect(draftCountdown(180000, 1000)).toBe("2:59");
+  expect(draftCountdown(180000, 90000)).toBe("1:30");
+  expect(draftCountdown(180000, 179999)).toBe("0:01");
+  expect(draftCountdown(180000, 180001)).toBe("0:00");
 });
 
 it("only edits authorized ordinary queued tasks and never includes untouched fields on conflict", () => {

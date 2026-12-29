@@ -103,6 +103,9 @@
 .ytasks-draft-bar, .ytasks-draft-actions { display: flex; gap: 6px; align-items: center; }
 .ytasks-draft-bar { flex-wrap: wrap; gap: 12px; }
 .ytasks-draft-time { color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ytasks-draft-time strong { color: var(--text); white-space: nowrap; }
+.ytasks-reset-confirm { padding: 0; color: var(--info); }
+.ytasks-reset-confirm:hover { border-color: currentColor; }
 .ytasks-draft-actions .ytasks-confirm { width: 112px; white-space: nowrap; }
 .ytasks-draft-actions .ytasks-pause-confirm {
   width: 30px;

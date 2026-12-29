@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
+import { RotateCw } from "lucide-react";
 import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
 import { inWork, repeatDuration, useTaskAlerts, type UpdatePage } from "./ytasksAlerts.js";
-import { acceptanceControl, acceptanceDelay, autoConfirmDelay, boardStart, byAssignee, canEditTask, doneLabel, draftControls, duration, editChanges, nextMode, type DoneMode, type TaskEdit } from "./ytasksBoard.js";
+import { acceptanceControl, acceptanceDelay, autoConfirmDelay, boardStart, byAssignee, canEditTask, doneLabel, draftControls, draftCountdown, duration, editChanges, nextMode, type DoneMode, type TaskEdit } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
 type Store = ReturnType<typeof useDialogStore>;
@@ -24,6 +25,7 @@ function historyName(event: TaskEvent) {
   if (event.kind === "accept") return "Задача принята";
   if (event.kind === "confirm") return event.data.automatic ? "Подтверждено автоматически" : "Подтверждено вручную";
   if (event.kind === "pauseAutoConfirm") return "Автоподтверждение приостановлено";
+  if (event.kind === "resetAutoConfirm") return "Отсчёт автоподтверждения начат заново";
   if (event.kind !== "blockedBy") return historyNames[event.kind] ?? event.kind;
   const reason = event.data.reason;
   return reason === "ClearWait" ? "Ожидание снято" : blockNames[String(reason)] ?? "Ожидание";
@@ -193,8 +195,19 @@ function TimedFill({ remaining, period }: { remaining: number; period: number })
   return <span aria-hidden="true" className="ytasks-accept-fill" style={{ animationDuration: period + "ms", animationDelay: delay + "ms" }} />;
 }
 
-function draftTiming(task: TaskRow) {
-  return task.autoConfirmAt ? "Автоподтверждение в " + new Date(task.autoConfirmAt).toLocaleTimeString("ru") : "Автоподтверждение на паузе";
+function DraftTime({ task }: { task: TaskRow }) {
+  const [now, setNow] = useState(Date.now);
+  const deadline = task.autoConfirmAt ? Date.parse(task.autoConfirmAt) : undefined;
+  useEffect(() => {
+    if (!deadline) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [deadline]);
+  if (!deadline) return <span className="ytasks-draft-time">Автоподтверждение на паузе</span>;
+  return <span className="ytasks-draft-time" title={"Автоподтверждение в " + new Date(deadline).toLocaleTimeString("ru")}>
+    Автоподтверждение через <strong>{draftCountdown(deadline, now)}</strong>
+  </span>;
 }
 
 function DraftActions({ task, action, refresh }: {
@@ -202,12 +215,20 @@ function DraftActions({ task, action, refresh }: {
 }) {
   const controls = draftControls(task);
   if (!controls) return null;
-  async function send(verb: DraftVerb) {
+  const resetLabel = controls.deadline ? "Начать отсчёт заново (180 с)" : "Возобновить отсчёт (180 с)";
+  async function send(verb: DraftVerb | "resetAutoConfirm") {
     if (action.busy) return;
-    const result = await action.send({ taskId: task.id, expectedRevision: task.revision }, verb);
+    const target = { taskId: task.id, expectedRevision: task.revision };
+    const result = verb === "resetAutoConfirm"
+      ? await action.send({ ...target, action: verb })
+      : await action.send(target, verb);
     refresh(result);
   }
   return <div className="ytasks-draft-actions">
+    {controls.reset ? <button type="button" className="icon-button ytasks-reset-confirm" disabled={action.busy}
+      aria-label={resetLabel} title={resetLabel} onClick={() => void send("resetAutoConfirm")}>
+      <RotateCw size={17} aria-hidden="true" />
+    </button> : null}
     {controls.confirm ? <button type="button" className="secondary-button ytasks-quick-accept ytasks-confirm" disabled={action.busy}
       title="Подтвердить сейчас" onClick={() => void send("confirm")}>
       {controls.deadline ? <TimedFill key={controls.deadline} period={autoConfirmDelay} remaining={controls.deadline - Date.now()} /> : null}
@@ -227,7 +248,7 @@ const alertLabels = {
 
 const boardDate = new Intl.DateTimeFormat("ru", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 function BoardTime({ task, now }: { task: TaskRow; now: number }) {
-  if (task.status === "draft") return <span className="ytasks-draft-time">{draftTiming(task)}</span>;
+  if (task.status === "draft") return <DraftTime task={task} />;
   if (task.status === "queued") return <>Создана <time dateTime={task.createdAt}>{boardDate.format(Date.parse(task.createdAt))}</time></>;
   if (task.status === "running" && task.startedAt) return <>
     В работе с <time dateTime={task.startedAt} title={fullTime(task.startedAt)}>{boardStart(task.startedAt, now)}</time>{" "}
@@ -450,11 +471,11 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     {task && detail ? <>
       {completionActions("top")}
       {task.status === "draft" ? <div className="ytasks-draft-bar">
+        <DraftTime task={task} />
         {enabled ? <DraftActions task={task} action={action} refresh={result => {
           if (result) setUpdated(result);
           setVersion(v => v + 1);
         }} /> : null}
-        <span className="ytasks-draft-time">{draftTiming(task)}</span>
       </div> : null}
       {task.chatgpt ? <ChatLink chat={task.chatgpt} /> : null}
       <dl className="ytasks-facts"><div><dt>Проект</dt><dd>{task.project || "—"}</dd></div><div><dt>Постановщик</dt><dd>{task.reporter.name}</dd></div><div><dt>Исполнитель</dt><dd><ActorLink actor={task.assignee} onConsole={onConsole} /></dd></div></dl>
