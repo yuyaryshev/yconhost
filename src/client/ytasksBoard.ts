@@ -53,6 +53,12 @@ export function duration(startedAt: string, now: number) {
 
 export const acceptanceDelay = 15_000;
 
+export function acceptActionItems(task: TaskRow): string[] {
+  if (task.type !== "ordinary" || task.status !== "review" || task.acceptAt != null ||
+      !task.allowedActions.includes("runAcceptAction")) return [];
+  return task.acceptActions ?? [];
+}
+
 export function acceptanceControl(task: TaskRow) {
   if (task.type !== "ordinary" || !["review", "queued", "running", "waiting", "blocked"].includes(task.status)) return;
   const label = task.status === "review" ? "Принять" : "Закрыть";
