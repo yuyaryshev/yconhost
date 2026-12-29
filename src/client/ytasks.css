@@ -80,7 +80,7 @@
 .ytasks-row-actions, .ytasks-ringing { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .ytasks-row-actions .ytasks-accept { width: 88px; }
 .ytasks-more { align-self: center; }
-.ytasks-accept-menu {
+.ytasks-accept-menu, .ytasks-assignees {
   z-index: 1010;
   max-width: min(360px, calc(100vw - 24px));
   max-height: min(50dvh, var(--popover-available-height, 50dvh));
@@ -100,7 +100,13 @@
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.ytasks-accept-menu [data-active-item] { background: var(--surface-bg-hover); }
+.ytasks-accept-menu [data-active-item], .ytasks-assignees [data-active-item] { background: var(--surface-bg-hover); }
+.ytasks-assignees { max-width: none; max-height: min(300px, var(--popover-available-height, 50dvh)); }
+.ytasks-assignees [role="option"], .ytasks-assignees [role="status"] {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 10px; overflow-wrap: anywhere;
+}
+.ytasks-assignees [role="option"] { cursor: pointer; }
+.ytasks-assignees small { color: var(--text-muted); }
 .ytasks-accept-menu [aria-disabled="true"] { opacity: .65; cursor: wait; }
 .ytasks-created { order: 1; flex-basis: 100%; font-size: 13px; color: var(--success); }
 .ytasks-alert { width: 116px; padding: 4px; }
@@ -158,7 +164,7 @@
 .ytasks-title-link:hover { text-decoration: underline; }
 .ytasks-text-button { color: var(--success); text-decoration: underline; }
 .ytasks-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--text-muted); }
-.ytasks-create { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.ytasks-create { display: grid; grid-template-columns: 3fr 2fr; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
 .ytasks-create-description, .ytasks-create .dialog-actions { grid-column: 1 / -1; }
 .ytasks-quick { color: var(--warning); vertical-align: -0.15em; margin-inline-end: 4px; }
 .ytasks-create .dialog-actions { flex-wrap: wrap; }

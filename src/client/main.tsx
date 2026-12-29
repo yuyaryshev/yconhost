@@ -695,7 +695,7 @@ function App() {
       {folderSettingsTarget ? <FolderSettingsDialog key={folderSettingsTarget.version} dialog={folderSettingsDialog} project={folderSettingsTarget.project} onSaved={refresh} /> : null}
       {runtimeDialogTarget?.mode === "create" ? <AgentCreateDialog key={runtimeDialogTarget.version} dialog={runtimeDialog} onCreated={async id => { await refresh(); setSelectedId(id); setCollapsedProjects(new Set()); }} /> : null}
       {runtimeDialogTarget?.mode === "settings" ? <RuntimeSettingsDialog key={runtimeDialogTarget.version} dialog={runtimeDialog} /> : null}
-      <YTasksBoard dialog={ytasksBoard} onOpen={id => openTask(id, true)} onConsole={openTaskConsole} />
+      <YTasksBoard dialog={ytasksBoard} consoles={consoles} onOpen={id => openTask(id, true)} onConsole={openTaskConsole} />
       {taskTarget ? <YTasksCard key={taskTarget.id} dialog={ytasksCard} taskId={taskTarget.id} onConsole={openTaskConsole} onBack={taskTarget.fromBoard ? ytasksCard.hide : undefined} /> : null}
     </main>
   );

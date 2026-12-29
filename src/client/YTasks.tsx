@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Ellipsis, RotateCw, Zap } from "lucide-react";
-import { Dialog, DialogDismiss, DialogHeading, Menu, MenuButton, MenuItem, MenuProvider, useDialogStore } from "@ariakit/react";
+import { Combobox, ComboboxItem, ComboboxPopover, ComboboxProvider, Dialog, DialogDismiss, DialogHeading, Menu, MenuButton, MenuItem, MenuProvider, useDialogStore } from "@ariakit/react";
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
 import { inWork, repeatDuration, useTaskAlerts, type UpdatePage } from "./ytasksAlerts.js";
-import { acceptanceControl, acceptanceDelay, acceptActionItems, autoConfirmDelay, BoardOrder, boardStart, byAssignee, canEditTask, doneLabel, draftControls, draftCountdown, duration, editChanges, nextMode, type DoneMode, type TaskEdit } from "./ytasksBoard.js";
+import { acceptanceControl, acceptanceDelay, acceptActionItems, autoConfirmDelay, BoardOrder, boardStart, byAssignee, canEditTask, doneLabel, draftControls, draftCountdown, duration, editChanges, nextMode, taskAssignees, type ConsoleTarget, type DoneMode, type TaskEdit } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
 type Store = ReturnType<typeof useDialogStore>;
@@ -304,7 +304,32 @@ function BoardTime({ task, now }: { task: TaskRow; now: number }) {
   return <time dateTime={task.updatedAt} title={fullTime(task.updatedAt)}>{time(task.updatedAt)}</time>;
 }
 
-export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true }: {
+type Assignee = ReturnType<typeof taskAssignees>[number];
+
+function AssigneePicker({ choices, selected, select }: {
+  choices: Assignee[]; selected?: Assignee; select: (id: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const search = selected ? "" : query.trim().toLowerCase();
+  const matches = choices.filter(({ name, target }) =>
+    [name, target?.name, target?.project].some(field => field?.toLowerCase().includes(search)));
+  return <ComboboxProvider value={selected?.name ?? query} selectedValue={selected?.id ?? ""}>
+    <label>Исполнитель
+      <Combobox required autoSelect placeholder="Поиск консолей" onFocus={event => event.currentTarget.select()}
+        onChange={event => { setQuery(event.target.value); select(""); }} />
+    </label>
+    <ComboboxPopover portal sameWidth gutter={4} className="ytasks-assignees">
+      {matches.map(({ id, name, target }) => <ComboboxItem key={id} value={id} setValueOnClick={false}
+        onClick={() => { setQuery(""); select(id); }}>
+        <span>{name}</span>{target && <small>{target.project}</small>}
+      </ComboboxItem>)}
+      {!matches.length && <div role="status">Нет совпадений</div>}
+    </ComboboxPopover>
+  </ComboboxProvider>;
+}
+
+export function YTasksBoard({ dialog, consoles, onOpen, onConsole, groupByAssignee = true }: {
+  consoles: ConsoleTarget[];
   dialog: Store; onOpen: (id: number) => void; onConsole: (id: string) => void; groupByAssignee?: boolean;
 }) {
   const columnCount = groupByAssignee ? 5 : 6;
@@ -323,7 +348,7 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
   const [quickFilter, setQuickFilter] = useState("");
   const [creating, setCreating] = useState(false); const [version, setVersion] = useState(0);
   const [showInbox, setShowInbox] = useState(false); const [inboxOffset, setInboxOffset] = useState(0);
-  const [title, setTitle] = useState(""); const [description, setDescription] = useState(""); const [newProject, setNewProject] = useState(""); const [assignee, setNewAssignee] = useState("owner");
+  const [title, setTitle] = useState(""); const [description, setDescription] = useState(""); const [assignee, setNewAssignee] = useState("owner");
   const [chat, setChat] = useState<ChatDestination>({ mode: "new" });
   const chatError = assignee === "chatgpt" ? destinationError(chat) : undefined;
   const action = useAction();
@@ -341,6 +366,8 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
   const [facets, setFacets] = useState<Pick<TaskBoard, "actors" | "projects" | "statuses">>();
   useEffect(() => { if (data) setFacets({ actors: data.actors, projects: data.projects, statuses: data.statuses }); }, [data]);
   const options = data ?? facets;
+  const choices = creating && data ? taskAssignees(data.actors, consoles) : [];
+  const selected = choices.find(choice => choice.id === assignee);
   const setFilter = (value: string, setter: (value: string) => void) => { setter(value); setOffset(0); };
   return <Dialog store={dialog} className="dialog ytasks-dialog ytasks-board" backdrop={<div className="backdrop" />}>
     <div className="ytasks-title">
@@ -378,18 +405,17 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
       {data?.allowedActions.includes("create") ? <button className="secondary-button ytasks-accent" onClick={() => { action.clearError(); setCreating(value => !value); }}>+ Новая задача</button> : null}
     </div>
     {creating && data?.allowedActions.includes("create") ? <form className="ytasks-create" aria-label="Новая задача" onSubmit={event => {
-      event.preventDefault(); if (!title.trim() || !assignee || chatError) return;
+      event.preventDefault(); if (!title.trim() || !selected || chatError) return;
       const quick = new FormData(event.currentTarget).has("quick");
-      void action.send({ action: "create", quick, title: title.trim(), description, ...(newProject.trim() ? { project: newProject.trim() } : {}), assigneeId: assignee, ...(assignee === "chatgpt" ? { chatgpt: chat } : {}) }).then(result => {
+      void action.send({ action: "create", quick, title: title.trim(), description, project: selected.target?.project, assigneeId: selected.id, ...(assignee === "chatgpt" ? { chatgpt: chat } : {}) }).then(result => {
         if (!result) return;
         setChat({ mode: "new" });
         if (assignee === "chatgpt") setNewAssignee("owner");
-        setCreating(false); setTitle(""); setDescription(""); setNewProject(""); setVersion(value => value + 1); onOpen(result.task.id);
+        setCreating(false); setTitle(""); setDescription(""); setVersion(value => value + 1); onOpen(result.task.id);
       });
     }}>
       <label>Название<input value={title} onChange={event => setTitle(event.target.value)} required /></label>
-      <label>Проект<input value={newProject} onChange={event => setNewProject(event.target.value)} /></label>
-      <label>Исполнитель<select value={assignee} onChange={event => setNewAssignee(event.target.value)} required>{data.actors.filter(actor => actor.id !== "symcode_lite").map(actor => <option key={actor.id} value={actor.id}>{actor.name}</option>)}</select></label>
+      <AssigneePicker choices={choices} selected={selected} select={setNewAssignee} />
       {open && assignee === "chatgpt" ? <ChatFields value={chat} change={setChat} /> : null}
       <label className="ytasks-create-description">Описание<textarea rows={2} value={description} onChange={event => setDescription(event.target.value)} /></label>
       {chatError ? <p className="form-error">{chatError}</p> : null}
@@ -397,7 +423,7 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
         <label className="checkbox-label" title="Результат будет принят автоматически при сдаче">
           <input type="checkbox" name="quick" aria-label="Быстрое поручение" /><QuickMark />Быстрое поручение
         </label>
-        <button className="secondary-button" type="button" onClick={() => setCreating(false)}>Отмена</button><button className="primary-button" disabled={action.busy || !!chatError}>Создать</button>
+        <button className="secondary-button" type="button" onClick={() => setCreating(false)}>Отмена</button><button className="primary-button" disabled={action.busy || !selected || !!chatError}>Создать</button>
       </div>
       {action.error ? <p role="alert" className="form-error">{action.error}</p> : null}
     </form> : null}

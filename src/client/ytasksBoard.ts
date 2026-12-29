@@ -1,5 +1,17 @@
 import type { TaskBoard, TaskRow } from "../shared/ytasks.js";
 
+export type ConsoleTarget = { id: string; project: string; name: string };
+
+export function taskAssignees(actors: TaskBoard["actors"], consoles: ConsoleTarget[]) {
+  const byId = new Map(consoles.map(row => [row.id, row]));
+  return actors.flatMap(actor => {
+    if (actor.id === "symcode_lite") return [];
+    const target = actor.consoleId ? byId.get(actor.consoleId) : undefined;
+    if (!target && actor.id !== "owner" && actor.id !== "chatgpt") return [];
+    return [{ id: actor.id, name: actor.name, target }];
+  });
+}
+
 export function canEditTask(task: TaskRow) {
   return task.type === "ordinary" && (task.status === "draft" || task.status === "queued") && task.allowedActions.includes("edit");
 }
@@ -58,7 +70,6 @@ export function byAssignee(rows: TaskRow[], order?: BoardOrder) {
 
 const startDay = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long" });
 const startTime = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" });
-const minuteCount = new Intl.NumberFormat("ru", { style: "unit", unit: "minute", unitDisplay: "long" });
 
 export function boardStart(startedAt: string, now: number) {
   const start = new Date(startedAt);
@@ -68,7 +79,7 @@ export function boardStart(startedAt: string, now: number) {
 
 export function duration(startedAt: string, now: number) {
   const minutes = Math.floor(Math.max(0, now - Date.parse(startedAt)) / 60_000);
-  return minutes < 60 ? minuteCount.format(minutes) : `${Math.floor(minutes / 60)} ч ${minutes % 60} м`;
+  return minutes < 60 ? `${minutes} м` : `${Math.floor(minutes / 60)} ч ${minutes % 60} м`;
 }
 
 export const acceptanceDelay = 15_000;

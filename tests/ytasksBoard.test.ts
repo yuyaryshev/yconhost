@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { acceptanceControl, acceptActionItems, autoConfirmDelay, BoardOrder, boardStart, byAssignee, canEditTask, draftControls, draftCountdown, duration, editChanges, nextMode } from "../src/client/ytasksBoard.js";
+import { acceptanceControl, acceptActionItems, autoConfirmDelay, BoardOrder, boardStart, byAssignee, canEditTask, draftControls, draftCountdown, duration, editChanges, nextMode, taskAssignees } from "../src/client/ytasksBoard.js";
 import type { TaskRow } from "../src/shared/ytasks.js";
 
 const row = (id: number, project: string, name: string, classLikeId?: string) => ({
@@ -159,16 +159,31 @@ it("adds the Russian day and month only after local midnight, including across y
   expect(boardStart(lastMinute, +new Date(2027, 0, 1))).toBe("31 декабря 23:59");
 });
 
+it("matches task actors by console ID, not name or actor prefix, and skips unavailable targets", () => {
+  const targets = [{ id: "b", name: "Same", project: "AGENTS_TEMP" }, { id: "a", name: "Same", project: "codexes" }];
+  const choices = taskAssignees([
+    { id: "codexes:a", consoleId: "a", name: "Same" },
+    { id: "codexes:b", consoleId: "b", name: "Same" },
+    { id: "codexes:c", consoleId: "c", name: "Same" },
+    { id: "owner", consoleId: null, name: "Юрий" },
+    { id: "chatgpt", consoleId: null, name: "ChatGPT" },
+    { id: "symcode_lite", consoleId: null, name: "Lite" }
+  ], targets);
+  expect(choices.map(({ id, target }) => [id, target?.project])).toEqual([
+    ["codexes:a", "codexes"], ["codexes:b", "AGENTS_TEMP"], ["owner", undefined], ["chatgpt", undefined]
+  ]);
+});
+
 it("counts whole minutes from the attempt start, without wrapping after 24 hours", () => {
   const start = "2026-12-27T00:00:00Z";
   const at = (minutes: number) => duration(start, Date.parse(start) + minutes * 60_000);
-  expect(at(-1)).toBe("0 минут");
-  expect(at(1)).toBe("1 минута");
-  expect(at(4)).toBe("4 минуты");
-  expect(at(11)).toBe("11 минут");
-  expect(at(21)).toBe("21 минута");
-  expect(at(59.999)).toBe("59 минут");
+  expect(at(-1)).toBe("0 м");
+  expect(at(0)).toBe("0 м");
+  expect(at(1)).toBe("1 м");
+  expect(at(5)).toBe("5 м");
+  expect(at(59.999)).toBe("59 м");
   expect(at(60)).toBe("1 ч 0 м");
-  expect(at(135)).toBe("2 ч 15 м");
+  expect(at(61)).toBe("1 ч 1 м");
+  expect(at(409)).toBe("6 ч 49 м");
   expect(at(1560)).toBe("26 ч 0 м");
 });
