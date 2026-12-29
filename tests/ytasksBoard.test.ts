@@ -14,6 +14,15 @@ it("cycles only the three server-side done modes", () => {
   expect(nextMode("all")).toBe("hide");
 });
 
+it("keeps quick assignments in the ordinary draft flow without inventing an acceptance", () => {
+  const task = { ...row(1, "A", "owner"), quick: true, status: "draft", autoConfirmAt: "2026-12-29T10:03:00Z",
+    allowedActions: ["confirm", "pauseAutoConfirm", "resetAutoConfirm"] };
+  expect(draftControls(task)).toMatchObject({ confirm: true, pause: true, reset: true });
+  expect(draftControls({ ...task, autoConfirmAt: null })).toMatchObject({ pause: false, reset: true });
+  expect(acceptanceControl({ ...task, status: "running", allowedActions: ["submit"] })).toBeUndefined();
+  expect(acceptanceControl({ ...task, status: "done", allowedActions: [] })).toBeUndefined();
+});
+
 it("only offers authorized draft commands and never pauses an already paused timer", () => {
   const start = "2026-12-27T12:03:00Z";
   const task = { ...row(1, "A", "agent"), status: "draft", autoConfirmAt: start, allowedActions: ["confirm", "pauseAutoConfirm", "resetAutoConfirm"] };

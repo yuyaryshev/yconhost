@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { RotateCw } from "lucide-react";
+import { RotateCw, Zap } from "lucide-react";
 import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
@@ -19,6 +19,7 @@ const blockNames: Record<string, string> = { Question: "Ждать ответа"
 const historyNames: Record<string, string> = { ...actionNames, message: "Сообщение", resumed: "Работа возобновлена", create: "Создание" };
 
 function historyName(event: TaskEvent) {
+  if (event.kind === "submit" && event.data.autoAccepted === true) return "Результат принят автоматически";
   if (event.kind === "edit") return "Задача отредактирована";
   if (event.kind === "acceptScheduled") return "Приёмка запланирована";
   if (event.kind === "cancelAccept") return "Приёмка отменена";
@@ -87,6 +88,10 @@ const safeUrl = (value: string | null) => {
   try { const url = new URL(value); return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : undefined; }
   catch { return undefined; }
 };
+function QuickMark() {
+  return <Zap className="ytasks-quick" size={15} fill="currentColor" role="img" aria-label="Быстрое поручение"><title>Быстрое поручение</title></Zap>;
+}
+
 function Status({ task }: { task: TaskRow }) {
   return <span className="ytasks-status" data-status={task.status}><span aria-hidden="true">{statuses[task.status] ?? "\u2022"}</span>{task.statusLabel}</span>;
 }
@@ -114,7 +119,7 @@ export function YTasksRecent({ consoleId, occupancy = "unknown", onOpen }: { con
   const { data, error } = useRead<TaskBoard>({ view: "board", consoleId, limit: 3 }, 0, 2500);
   return <section className="ytasks-recent" aria-label="Последние задачи исполнителя">
     <div className="ytasks-occupancy" role="status" data-occupancy={occupancy}><i aria-hidden="true" />{occupancyLabels[occupancy]}</div>
-    {data?.tasks.slice(0, 3).map(task => <button key={task.id} type="button" className="ytasks-recent-row" data-status={task.status} onClick={() => onOpen(task.id)}><Status task={task} /><span title={task.title}>{task.title}</span></button>)}
+    {data?.tasks.slice(0, 3).map(task => <button key={task.id} type="button" className="ytasks-recent-row" data-status={task.status} onClick={() => onOpen(task.id)}><Status task={task} /><span title={task.title}>{task.quick && <QuickMark />}{task.title}</span></button>)}
     {error ? <small role="status">Нет связи с YTasks</small> : data && !data.tasks.length ? <small>Нет задач</small> : null}
   </section>;
 }
@@ -267,6 +272,7 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
   const [project, setProject] = useState(""); const [status, setStatus] = useState(""); const [assigneeId, setAssignee] = useState("");
   const [offset, setOffset] = useState(0); const [collapsed, setCollapsed] = useState<string[]>([]);
   const [doneMode, setDoneMode] = useState<DoneMode>("hide");
+  const [quickFilter, setQuickFilter] = useState("");
   const [creating, setCreating] = useState(false); const [version, setVersion] = useState(0);
   const [showInbox, setShowInbox] = useState(false); const [inboxOffset, setInboxOffset] = useState(0);
   const [title, setTitle] = useState(""); const [description, setDescription] = useState(""); const [newProject, setNewProject] = useState(""); const [assignee, setNewAssignee] = useState("owner");
@@ -274,7 +280,10 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
   const chatError = assignee === "chatgpt" ? destinationError(chat) : undefined;
   const action = useAction();
   useEffect(() => { const timer = setTimeout(() => { setOffset(0); setDebounced(q.trim()); }, 220); return () => clearTimeout(timer); }, [q]);
-  const { data, error } = useRead<TaskBoard>(open && !showInbox ? { view: "board", doneMode, offset, limit: 50, ...(debounced ? { q: debounced } : {}), ...(project ? { project } : {}), ...(status ? { status } : {}), ...(assigneeId ? { assigneeId } : {}) } : null, version, 1800, true);
+  const { data, error } = useRead<TaskBoard>(open && !showInbox ? {
+    view: "board", doneMode, offset, limit: 50, ...(debounced ? { q: debounced } : {}), ...(project ? { project } : {}),
+    ...(status ? { status } : {}), ...(assigneeId ? { assigneeId } : {}), ...(quickFilter ? { quick: quickFilter === "quick" } : {})
+  } : null, version, 1800, true);
   const draftAction = useAction();
   const now = Date.now();
   useEffect(() => {
@@ -315,11 +324,15 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
       </select>
       <select aria-label="Статус" value={status} onChange={event => setFilter(event.target.value, setStatus)}><option value="">Все статусы</option>{options?.statuses.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}</select>
       <select aria-label="Исполнитель" value={assigneeId} onChange={event => setFilter(event.target.value, setAssignee)}><option value="">Все исполнители</option>{options?.actors.map(actor => <option key={actor.id} value={actor.id}>{actor.name}</option>)}</select>
+      <select aria-label="Режим поручения" value={quickFilter} onChange={event => setFilter(event.target.value, setQuickFilter)}>
+        <option value="">Все режимы</option><option value="quick">Быстрые поручения</option><option value="regular">Остальные задачи</option>
+      </select>
       {data?.allowedActions.includes("create") ? <button className="secondary-button ytasks-accent" onClick={() => { action.clearError(); setCreating(value => !value); }}>+ Новая задача</button> : null}
     </div>
     {creating && data?.allowedActions.includes("create") ? <form className="ytasks-create" aria-label="Новая задача" onSubmit={event => {
       event.preventDefault(); if (!title.trim() || !assignee || chatError) return;
-      void action.send({ action: "create", title: title.trim(), description, ...(newProject.trim() ? { project: newProject.trim() } : {}), assigneeId: assignee, ...(assignee === "chatgpt" ? { chatgpt: chat } : {}) }).then(result => {
+      const quick = new FormData(event.currentTarget).has("quick");
+      void action.send({ action: "create", quick, title: title.trim(), description, ...(newProject.trim() ? { project: newProject.trim() } : {}), assigneeId: assignee, ...(assignee === "chatgpt" ? { chatgpt: chat } : {}) }).then(result => {
         if (!result) return;
         setChat({ mode: "new" });
         if (assignee === "chatgpt") setNewAssignee("owner");
@@ -332,7 +345,12 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
       {open && assignee === "chatgpt" ? <ChatFields value={chat} change={setChat} /> : null}
       <label className="ytasks-create-description">Описание<textarea rows={2} value={description} onChange={event => setDescription(event.target.value)} /></label>
       {chatError ? <p className="form-error">{chatError}</p> : null}
-      <div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setCreating(false)}>Отмена</button><button className="primary-button" disabled={action.busy || !!chatError}>Создать</button></div>
+      <div className="dialog-actions">
+        <label className="checkbox-label" title="Результат будет принят автоматически при сдаче">
+          <input type="checkbox" name="quick" aria-label="Быстрое поручение" /><QuickMark />Быстрое поручение
+        </label>
+        <button className="secondary-button" type="button" onClick={() => setCreating(false)}>Отмена</button><button className="primary-button" disabled={action.busy || !!chatError}>Создать</button>
+      </div>
       {action.error ? <p role="alert" className="form-error">{action.error}</p> : null}
     </form> : null}
     {error ? <p className="form-error" role="alert">{error}</p> : !data ? <p role="status">Загрузка...</p> : null}
@@ -355,7 +373,7 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
               {group.map(task => {
                 const mode = alerts.watches[task.id]?.mode ?? "off";
                 return <tr key={task.id} data-task-id={task.id} data-status={task.status}>
-                  <td><button className="ytasks-title-link" onClick={() => onOpen(task.id)}><span>#{task.id}</span>{task.title}</button></td>
+                  <td><button className="ytasks-title-link" onClick={() => onOpen(task.id)}><span>#{task.id}</span>{task.quick && <QuickMark />}{task.title}</button></td>
                   <td>{task.reporter.name}</td>
                   {!groupByAssignee ? <td><ActorLink actor={task.assignee} onConsole={onConsole} /></td> : null}
                   <td><Status task={task} /></td><td><BoardTime task={task} now={now} /></td>
@@ -466,7 +484,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     </div>;
   }
   return <Dialog store={dialog} className="dialog ytasks-dialog ytasks-card" backdrop={<div className="backdrop" />}>
-    <div className="ytasks-title"><DialogHeading className="dialog-title"><span>#{taskId}</span>{task?.title ?? "Задача"}</DialogHeading>{task ? <Status task={task} /> : null}<DialogDismiss className="icon-button" aria-label="Закрыть задачу">&times;</DialogDismiss></div>
+    <div className="ytasks-title"><DialogHeading className="dialog-title"><span>#{taskId}</span>{task?.quick && <QuickMark />}{task?.title ?? "Задача"}</DialogHeading>{task ? <Status task={task} /> : null}<DialogDismiss className="icon-button" aria-label="Закрыть задачу">&times;</DialogDismiss></div>
     {read.error ? <p role="alert" className="form-error">{read.error}</p> : !task ? <p role="status">Загрузка...</p> : null}
     {task && detail ? <>
       {completionActions("top")}

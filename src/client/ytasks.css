@@ -64,7 +64,7 @@
 .ytasks-title .dialog-title span { color: var(--text-muted); margin-right: 10px; font-weight: normal; white-space: nowrap; }
 .ytasks-title .icon-button { margin-inline-start: auto; }
 .ytasks-board .ytasks-title .dialog-title span { border-left: 1px solid var(--border); margin-left: 8px; padding-left: 12px; font-size: 0.86em; }
-.ytasks-filters { display: grid; grid-template-columns: minmax(140px, 1.5fr) repeat(3, minmax(110px, 1fr)) auto; gap: 8px; }
+.ytasks-filters { display: grid; grid-template-columns: minmax(140px, 1.5fr) repeat(3, minmax(110px, 1fr)) auto auto; gap: 8px; }
 .ytasks-filters > * { width: 100%; min-width: 0; }
 .ytasks-accent { border-color: var(--success); }
 .ytasks-table-scroll { overflow-x: auto; }
@@ -135,6 +135,10 @@
 .ytasks-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--text-muted); }
 .ytasks-create { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
 .ytasks-create-description, .ytasks-create .dialog-actions { grid-column: 1 / -1; }
+.ytasks-quick { color: var(--warning); vertical-align: -0.15em; margin-inline-end: 4px; }
+.ytasks-create .dialog-actions { flex-wrap: wrap; }
+.ytasks-create .checkbox-label { margin-inline-end: auto; cursor: pointer; }
+.ytasks-create .ytasks-quick { margin-inline-end: 0; }
 .ytasks-create label, .ytasks-action label { min-width: 0; }
 .ytasks-chat-fields { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .ytasks-chat-fields input { width: 100%; min-width: 0; }
@@ -198,6 +202,10 @@
 .ytasks-notifications li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .ytasks-notifications li > :first-child { flex: 1 1 260px; min-width: 0; }
 .ytasks-notifications time, .ytasks-notifications small { color: var(--text-muted); }
+
+@media (min-width: 761px) and (max-width: 920px) {
+  .ytasks-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 
 @media (max-width: 760px) {
   .ytasks-card .ytasks-title .dialog-title { flex-basis: calc(100% - 48px); }

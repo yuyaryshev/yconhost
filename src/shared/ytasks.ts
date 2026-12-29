@@ -6,7 +6,7 @@ export type TaskBlock = { reason: "Question"; text: string } | { reason: "Anothe
 export type BlockReason = TaskBlock["reason"] | "ClearWait";
 export type TaskProgress = { done?: number | null; total?: number | null; summary: string; steps?: TaskStep[] };
 export type TaskRow = {
-  id: number; type: "ordinary" | "lite"; title: string; description: string; project: string;
+  id: number; type: "ordinary" | "lite"; quick: boolean; title: string; description: string; project: string;
   reporter: TaskActor; assignee: TaskActor; status: string; statusLabel: string; revision: number;
   createdAt: string; updatedAt: string; progress: TaskProgress | null; result: string | null;
   startedAt: string | null; completedAt: string | null; classLikeId?: string;
