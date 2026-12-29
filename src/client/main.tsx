@@ -140,6 +140,7 @@ function App() {
   const knownProjects = useRef(new Set<string>());
   const scrollRef = useRef<HTMLDivElement>(null);
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
+  const [inputDock, setInputDock] = useState<HTMLDivElement | null>(null);
   const advancedDialog = useDialogStore();
   const folderDialog = useDialogStore();
   const preferencesDialog = useDialogStore();
@@ -568,6 +569,7 @@ function App() {
               <TerminalPane
                 consoleRecord={selected}
                 toolbarHost={toolbarHost}
+                inputDock={inputDock}
                 scrollRef={scrollRef}
                 debugMode={debugMode}
                 theme={theme}
@@ -587,6 +589,8 @@ function App() {
           </section>
         </div>
       </div>
+
+      <div ref={setInputDock} className="input-dock" />
 
       <Dialog store={tagDialog} className="dialog" backdrop={<div className="backdrop" />}>
         <DialogHeading className="dialog-title">Tags: {tagTarget?.name}</DialogHeading>
@@ -1083,6 +1087,7 @@ function EditableConsoleHeading({
 function TerminalPane({
   consoleRecord,
   toolbarHost,
+  inputDock,
   scrollRef,
   debugMode,
   theme,
@@ -1098,6 +1103,7 @@ function TerminalPane({
 }: {
   consoleRecord: ConsoleRecord;
   toolbarHost: HTMLDivElement | null;
+  inputDock: HTMLDivElement | null;
   scrollRef: React.RefObject<HTMLDivElement | null>;
   debugMode: boolean;
   theme: AppTheme;
@@ -1471,6 +1477,7 @@ function TerminalPane({
         {!isReadonly && !canRestart && !consoleRecord.runtimeAgent ? <DisabledConsoleOverlay consoleRecord={consoleRecord} /> : null}
         {screenSelection?.consoleId === consoleRecord.id ? <ScreenSelection snapshot={screenSelection.snapshot} onClose={closeScreenSelection} /> : null}
         <ConsoleInputPanel id={consoleRecord.id} panel={panel} visible={hasInput} ready={screenReady && canRestart}
+          dock={inputDock} background={terminalBackground}
           codex={launchesCodex(consoleRecord.command)} bracketed={() => !!terminalRef.current?.modes.bracketedPasteMode}
           onToggle={() => {
             panel.toggle();

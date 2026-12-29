@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, LockKeyhole, LockKeyholeOpen, Send } from "lucide-react";
 import type { ConsoleWriteResult } from "../server/consoleInput.js";
 import { requestJson } from "./FolderDialogs.js";
@@ -42,7 +43,8 @@ function UnlockTimer({ until }: { until: number }) {
   return <span style={{ animationDuration: unlockDuration + "ms", animationDelay: -elapsed + "ms" }} />;
 }
 
-export function ConsoleInputPanel({ id, panel, visible, ready, codex, bracketed, onToggle }: {
+export function ConsoleInputPanel({ id, panel, visible, ready, codex, bracketed, onToggle, dock, background }: {
+  dock: HTMLDivElement | null; background: string;
   id: string; panel: ReturnType<typeof useInputPanel>; visible: boolean; ready: boolean;
   codex: boolean; bracketed: () => boolean; onToggle: () => void;
 }) {
@@ -52,9 +54,12 @@ export function ConsoleInputPanel({ id, panel, visible, ready, codex, bracketed,
   const { text = "", busy, error } = drafts[id] ?? {};
   const save = (draft: Draft) => setDrafts(previous => ({ ...previous, [id]: draft }));
   if (!visible) return null;
-  if (!panel.open) return <button className="input-panel-tab" aria-expanded="false" onClick={onToggle}>
-    Поле ввода <ChevronUp size={13} />
-  </button>;
+  if (!panel.open) return dock && createPortal(
+    <div style={{ background }}>
+      <button className="input-panel-tab" aria-expanded="false" onClick={onToggle}>
+        Поле ввода <ChevronUp size={13} />
+      </button>
+    </div>, dock);
 
   const canSend = ready && !busy && !!text.trim();
   async function send() {
