@@ -23,6 +23,14 @@ The header contains the app controls, Cards filters, console name/path and conso
 actions, in that order. TerminalPane portals its controls into the header so that
 the same component continues to own the cards/terminal state and actions.
 
+At a given window width, switching consoles keeps the header height stable
+(#86). Name and directory each occupy one line. Long paths truncate before
+the PID, with the full path available on hover. The toolbar reserves action
+rows by available width, including when the selected console has fewer actions.
+The pinned text and recent tasks below it still size to their contents.
+At 1920x1014 the short and long path cases both use a 62px header; previously
+the PID wrapped onto a third line and increased the height to 86px.
+
 The body contains the project sidebar and console contents in a two-column grid.
 Both columns move with the same scroll offset; neither has a separate vertical
 scroll container. Cards remain above the terminal. Project expansion and large
