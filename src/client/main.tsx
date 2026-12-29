@@ -160,7 +160,6 @@ function App() {
   }, []);
   const openTask = (id: number, fromBoard: boolean) => {
     setTaskTarget({ id, fromBoard });
-    if (fromBoard) ytasksBoard.hide();
     ytasksCard.show();
   };
   const openTaskConsole = (id: string) => {
@@ -696,7 +695,7 @@ function App() {
       {runtimeDialogTarget?.mode === "create" ? <AgentCreateDialog key={runtimeDialogTarget.version} dialog={runtimeDialog} onCreated={async id => { await refresh(); setSelectedId(id); setCollapsedProjects(new Set()); }} /> : null}
       {runtimeDialogTarget?.mode === "settings" ? <RuntimeSettingsDialog key={runtimeDialogTarget.version} dialog={runtimeDialog} /> : null}
       <YTasksBoard dialog={ytasksBoard} onOpen={id => openTask(id, true)} onConsole={openTaskConsole} />
-      {taskTarget ? <YTasksCard key={taskTarget.id} dialog={ytasksCard} taskId={taskTarget.id} onConsole={openTaskConsole} onBack={taskTarget.fromBoard ? () => { ytasksCard.hide(); ytasksBoard.show(); } : undefined} /> : null}
+      {taskTarget ? <YTasksCard key={taskTarget.id} dialog={ytasksCard} taskId={taskTarget.id} onConsole={openTaskConsole} onBack={taskTarget.fromBoard ? ytasksCard.hide : undefined} /> : null}
     </main>
   );
 }

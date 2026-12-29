@@ -522,7 +522,8 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
       {sendBack ? <button type="button" className="secondary-button ytasks-return" disabled={action.busy} onClick={() => { action.clearError(); setReturnAt(position); }}>Вернуть на доработку</button> : null}
     </div>;
   }
-  return <Dialog store={dialog} className="dialog ytasks-dialog ytasks-card" backdrop={<div className="backdrop" />}>
+  // A hidden portal would be marked inert when the board opens again.
+  return <Dialog store={dialog} unmountOnHide className="dialog ytasks-dialog ytasks-card" backdrop={<div className="backdrop ytasks-card-backdrop" />}>
     <div className="ytasks-title"><DialogHeading className="dialog-title"><span>#{taskId}</span>{task?.quick && <QuickMark />}{task?.title ?? "Задача"}</DialogHeading>{task ? <Status task={task} /> : null}<DialogDismiss className="icon-button" aria-label="Закрыть задачу">&times;</DialogDismiss></div>
     {read.error ? <p role="alert" className="form-error">{read.error}</p> : !task ? <p role="status">Загрузка...</p> : null}
     {task && detail ? <>

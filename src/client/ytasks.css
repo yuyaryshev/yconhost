@@ -57,8 +57,9 @@
   font-size: 14px;
 }
 .dialog.ytasks-board { width: min(1160px, calc(100vw - 32px)); }
-.dialog.ytasks-card { width: min(760px, calc(100vw - 32px)); }
+.dialog.ytasks-card { width: min(760px, calc(100vw - 32px)); z-index: 1003; }
 .ytasks-dialog + .backdrop, .backdrop:has(+ .ytasks-dialog) { z-index: 1000; }
+.backdrop.ytasks-card-backdrop { z-index: 1002; }
 .ytasks-title { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
 .ytasks-title .dialog-title { flex: 1 1 145px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .ytasks-title .dialog-title span { color: var(--text-muted); margin-right: 10px; font-weight: normal; white-space: nowrap; }
