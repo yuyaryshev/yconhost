@@ -79,18 +79,49 @@ it("persists the send before CDP, resumes observation after restart and does not
   const f = fixture();
   f.driver.send.mockRejectedValueOnce(Error("lost connection after click"));
   await f.worker().poll();
-  expect(f.responses[0]).toMatchObject({ state: "accepted", conversationUrl: chatUrl });
+  expect(f.responses[0]).toEqual({ taskId: f.job.taskId, deliveryId: f.job.deliveryId, state: "sending" });
+  expect(f.responses[1]).toMatchObject({ state: "accepted", conversationUrl: chatUrl });
   f.job.state = "accepted";
   await f.worker().poll();
-  expect(f.responses[1]).toMatchObject({ state: "done", text: "Private test response", conversationUrl: chatUrl });
+  expect(f.responses[2]).toMatchObject({ state: "done", text: "Private test response", conversationUrl: chatUrl });
   await f.worker().poll();
   expect(f.driver.send).toHaveBeenCalledOnce();
-  expect(f.responses).toHaveLength(2);
+  expect(f.responses).toHaveLength(3);
   expect(fs.readFileSync(path.join(dir, "ytasks-chatgpt.json"), "utf8")).not.toContain("Private");
   f.job.deliveryId = randomUUID();
   f.job.state = "queued";
   await f.worker().poll();
   expect(f.driver.send).toHaveBeenCalledTimes(2);
+});
+
+it.each([[409, false], [202, true], [200, false]])("requires a current sending permit (HTTP %i, ok %s)", async (status, ok) => {
+  const f = fixture();
+  const jobs = () => Promise.resolve(Response.json({ items: f.items }));
+  f.transport.mockImplementationOnce(jobs).mockImplementationOnce(jobs).mockImplementationOnce(async (_, options) => {
+    expect(JSON.parse(String(options?.body))).toEqual({ deliveryId: f.job.deliveryId, taskId: 7, state: "sending" });
+    return Response.json({ ok }, { status });
+  });
+  await f.worker().poll();
+  expect(f.driver.send).not.toHaveBeenCalled();
+  expect(f.driver.inspect).not.toHaveBeenCalled();
+  f.job.deliveryId = randomUUID();
+  f.job.text = "Edited text";
+  await f.worker().poll();
+  expect(f.driver.send).toHaveBeenCalledOnce();
+  expect(f.driver.send.mock.calls[0]).toContain("Edited text");
+});
+
+it("retries a lost permit response on restart, never the browser input", async () => {
+  const f = fixture();
+  const jobs = () => Promise.resolve(Response.json({ items: f.items }));
+  f.transport.mockImplementationOnce(jobs).mockImplementationOnce(jobs).mockRejectedValueOnce(Error("lost permit"));
+  await f.worker().poll();
+  expect(f.driver.send).not.toHaveBeenCalled();
+  await f.worker().poll();
+  await f.worker().poll();
+  expect(f.driver.prepare).toHaveBeenCalledOnce();
+  expect(f.driver.send).toHaveBeenCalledOnce();
+  expect(f.responses.filter(r => r.state === "sending")).toHaveLength(1);
 });
 
 it("honors cancellation after navigation and refuses a foreign draft before click", async () => {
@@ -115,11 +146,11 @@ it("does not repeat an uncertain send or send when accepted without local state"
   await f.worker().poll();
   f.advance(61_000);
   await f.worker().poll();
-  expect(f.responses[0]).toMatchObject({ state: "unconfirmed" });
+  expect(f.responses[1]).toMatchObject({ state: "unconfirmed" });
   f.job.deliveryId = randomUUID();
   f.job.state = "accepted";
   await f.worker().poll();
-  expect(f.responses[1]).toMatchObject({ state: "unconfirmed" });
+  expect(f.responses[2]).toMatchObject({ state: "unconfirmed" });
   expect(f.driver.send).toHaveBeenCalledOnce();
 });
 
@@ -127,8 +158,8 @@ it("never takes a result from a different chat, or after the 30 minute timeout",
   const f = fixture();
   f.driver.inspect.mockResolvedValueOnce({ url: chatUrl + "4", messageId: "foreign", answer: "secret" });
   await f.worker().poll();
-  expect(f.responses[0].state).toBe("unconfirmed");
-  expect(f.responses[0].text).toBeUndefined();
+  expect(f.responses[1].state).toBe("unconfirmed");
+  expect(f.responses[1].text).toBeUndefined();
   f.job.deliveryId = randomUUID();
   await f.worker().poll();
   f.job.state = "accepted";

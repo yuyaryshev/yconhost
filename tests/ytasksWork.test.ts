@@ -385,6 +385,29 @@ it.each(["cancel", "different offer", "manual", "restart", "busy", "lost assignm
   expect(f.factory.sessions.at(-1)?.writes.slice(-2)).toEqual(["\x1b[200~" + offer.signal + "\x1b[201~", "\r"]);
 });
 
+it.each([2, 3])("rejects an offer replaced by edit/confirm during assignment read %i", async read => {
+  const f = fixture();
+  f.manager.start(id);
+  const old = f.state.items[0];
+  const replacement = assignment();
+  let calls = 0;
+  f.state.duringRead = () => { if (++calls === read) f.state.items = [replacement]; };
+  await f.step();
+  expect(f.enterCount()).toBe(0);
+  expect(f.factory.sessions[0].writes).toHaveLength(read === 2 ? 0 : 1);
+  if (read === 3) {
+    expect(f.state.draft).toBe(old.signal);
+    await f.step();
+    expect(f.enterCount()).toBe(0);
+    f.state.draft = ""; // A human cleared the unsubmitted paste.
+  }
+  await f.step();
+  f.restart();
+  await f.step();
+  expect(f.enterCount()).toBe(1);
+  expect(f.factory.sessions[0].writes.at(-2)).toContain(replacement.signal);
+});
+
 it("does not send Enter after offer withdrawal, or retry after restart even if the draft disappears", async () => {
   const f = fixture();
   f.manager.start(id);

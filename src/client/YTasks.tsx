@@ -3,7 +3,7 @@ import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/r
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
 import { inWork, repeatDuration, useTaskAlerts, type UpdatePage } from "./ytasksAlerts.js";
-import { acceptanceControl, acceptanceDelay, autoConfirmDelay, boardStart, byAssignee, doneLabel, draftControls, duration, nextMode, type DoneMode } from "./ytasksBoard.js";
+import { acceptanceControl, acceptanceDelay, autoConfirmDelay, boardStart, byAssignee, canEditTask, doneLabel, draftControls, duration, editChanges, nextMode, type DoneMode, type TaskEdit } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
 type Store = ReturnType<typeof useDialogStore>;
@@ -18,6 +18,7 @@ const blockNames: Record<string, string> = { Question: "Ждать ответа"
 const historyNames: Record<string, string> = { ...actionNames, message: "Сообщение", resumed: "Работа возобновлена", create: "Создание" };
 
 function historyName(event: TaskEvent) {
+  if (event.kind === "edit") return "Задача отредактирована";
   if (event.kind === "acceptScheduled") return "Приёмка запланирована";
   if (event.kind === "cancelAccept") return "Приёмка отменена";
   if (event.kind === "accept") return "Задача принята";
@@ -146,7 +147,7 @@ function ChatFields({ value, change }: { value: ChatDestination; change: (target
 
 function ChatLink({ chat }: { chat: NonNullable<TaskRow["chatgpt"]> }) {
   const url = chat.conversationUrl || chat.chatUrl;
-  const labels: Record<string, string> = { draft: "Черновик", queued: "В очереди", accepted: "Отправлено", done: "Ответ получен", failed: "Ошибка отправки", unconfirmed: "Не подтверждено", cancelled: "Отменено" };
+  const labels: Record<string, string> = { draft: "Черновик", queued: "В очереди", sending: "Отправка", accepted: "Отправлено", done: "Ответ получен", failed: "Ошибка отправки", unconfirmed: "Не подтверждено", cancelled: "Отменено" };
   return <div className="ytasks-lite">
     <span>ChatGPT: {labels[chat.state] ?? chat.state}</span>
     {chatAddress(url) ? <a href={url} target="_blank" rel="noopener noreferrer">Открыть чат</a> : null}
@@ -365,6 +366,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
   const [version, setVersion] = useState(0); const [updated, setUpdated] = useState<TaskDetail>();
   const [mode, setMode] = useState(""); const [text, setText] = useState("");
   const [draft, setDraft] = useState("");
+  const [edit, setEdit] = useState<TaskEdit>();
   const [returnAt, setReturnAt] = useState<"top" | "bottom">();
   const [comment, setComment] = useState("");
   const messages = useRef<HTMLOListElement>(null);
@@ -376,6 +378,9 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
   const action = useAction();
   const task = detail?.task;
   const enabled = task?.type === "ordinary" && !read.error;
+  const editable = enabled && canEditTask(task);
+  const changes = edit && task && editChanges(edit, task);
+  const changedSinceOpen = edit && task && task.revision !== edit.original.revision;
   const chat = enabled && task.allowedActions.includes("message");
   const review = enabled && task.status === "review";
   const allowed = enabled && !review ? task.allowedActions.filter(value => Object.hasOwn(actionNames, value)) : [];
@@ -392,6 +397,14 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     if (open && messages.current) messages.current.scrollTop = messages.current.scrollHeight;
   }, [open, last?.id]);
   const link = task?.type === "lite" ? safeUrl(task.url) : undefined;
+  async function saveEdit() {
+    if (!task || !editable || !changes || action.busy) return;
+    const result = await action.send({ action: "edit", taskId, expectedRevision: task.revision, ...changes });
+    setVersion(value => value + 1);
+    if (!result) return;
+    setUpdated(result);
+    setEdit(undefined);
+  }
   async function submit(name: string) {
     if (!task || !name || action.busy) return;
     const block = name === "ClearWait" || Object.hasOwn(blockNames, name);
@@ -446,7 +459,31 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
       {task.chatgpt ? <ChatLink chat={task.chatgpt} /> : null}
       <dl className="ytasks-facts"><div><dt>Проект</dt><dd>{task.project || "—"}</dd></div><div><dt>Постановщик</dt><dd>{task.reporter.name}</dd></div><div><dt>Исполнитель</dt><dd><ActorLink actor={task.assignee} onConsole={onConsole} /></dd></div></dl>
       {task.phase || link ? <div className="ytasks-lite">{task.phase ? <span>{task.phase}</span> : null}{link ? <a href={link} target="_blank" rel="noopener noreferrer">Открыть в Symcode Lite</a> : null}</div> : null}
-      <section className="ytasks-section"><h3>Описание</h3><p>{task.description || "—"}</p></section>
+      <section className="ytasks-section">
+        {edit ? <form className="ytasks-edit" onSubmit={event => { event.preventDefault(); void saveEdit(); }}>
+          <label>Название<input autoFocus required maxLength={250} readOnly={action.busy} value={edit.title}
+            onChange={event => setEdit({ ...edit, title: event.target.value })} /></label>
+          <label>Описание<textarea rows={6} maxLength={16384} readOnly={action.busy} value={edit.description}
+            onChange={event => setEdit({ ...edit, description: event.target.value })} /></label>
+          {changedSinceOpen || !editable ? <div className="ytasks-edit-conflict" role="status">
+            <strong>{editable ? "Задача изменилась. Сверьте правки с текущей версией." : "Редактирование недоступно. Ваш текст сохранён в форме."}</strong>
+            <p>{task.title}</p><p>{task.description || "—"}</p>
+          </div> : null}
+          {action.error ? <p role="alert" className="form-error">{action.error}</p> : null}
+          <div className="dialog-actions">
+            <button type="button" className="secondary-button" disabled={action.busy} onClick={() => { setEdit(undefined); action.clearError(); }}>Отмена</button>
+            {editable ? <button className="primary-button ytasks-accent" disabled={!changes || action.busy}>
+              {changedSinceOpen ? "Применить к версии " + task.revision : "Сохранить"}
+            </button> : null}
+          </div>
+        </form> : <>
+          <div className="ytasks-edit-heading"><h3>Описание</h3>
+            {editable ? <button type="button" className="secondary-button" disabled={action.busy}
+              onClick={() => { action.clearError(); setEdit({ original: task, title: task.title, description: task.description }); }}>Редактировать</button> : null}
+          </div>
+          <p>{task.description || "—"}</p>
+        </>}
+      </section>
       <section className="ytasks-section"><h3>Прогресс {task.progress?.done != null && task.progress.total != null ? <small>{task.progress.done} из {task.progress.total}</small> : null}</h3>
         {task.progress ? <>{task.progress.done != null && task.progress.total && task.progress.total > 0 ? <progress aria-label="Прогресс задачи" value={task.progress.done} max={task.progress.total} /> : null}<p>{task.progress.summary}</p>
           {task.progress.steps?.length ? <ul className="ytasks-steps">{task.progress.steps.map((step, index) => <li key={index} data-done={step.done}><span aria-label={step.done ? "Выполнено" : "Не выполнено"}>{step.done ? "✓" : "○"}</span>{step.title}</li>)}</ul> : null}</> : <p>Нет отчёта</p>}
@@ -479,7 +516,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
         {textActions.has(selected) ? <textarea aria-label={selected === "Question" ? "Вопрос" : actionNames[selected]} placeholder={selected === "Question" ? "Ваш вопрос" : actionNames[selected]} required rows={2} value={text} onChange={event => setText(event.target.value)} /> : null}
         {selected ? <button className="primary-button ytasks-accent" disabled={action.busy}>{actionNames[selected] || blockNames[selected]}</button> : null}
       </form> : null}
-      {action.error ? <p role="alert" className="form-error">{action.error}</p> : null}
+      {!edit && action.error ? <p role="alert" className="form-error">{action.error}</p> : null}
     </> : null}
     {onBack ? <button className="ytasks-text-button" type="button" onClick={onBack}>К списку задач</button> : null}
   </Dialog>;

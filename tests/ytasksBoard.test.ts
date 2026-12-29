@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { acceptanceControl, boardStart, byAssignee, draftControls, duration, nextMode } from "../src/client/ytasksBoard.js";
+import { acceptanceControl, boardStart, byAssignee, canEditTask, draftControls, duration, editChanges, nextMode } from "../src/client/ytasksBoard.js";
 import type { TaskRow } from "../src/shared/ytasks.js";
 
 const row = (id: number, project: string, name: string, classLikeId?: string) => ({
@@ -24,6 +24,25 @@ it("only offers authorized draft commands and never pauses an already paused tim
   expect(draftControls({ ...task, type: "lite" })).toBeUndefined();
   expect(draftControls({ ...task, status: "queued" })).toBeUndefined();
   expect(acceptanceControl(task)).toBeUndefined();
+});
+
+it("only edits authorized ordinary queued tasks and never includes untouched fields on conflict", () => {
+  const task = { ...row(1, "A", "agent"), status: "queued", allowedActions: ["edit"] };
+  expect(canEditTask(task)).toBe(true);
+  expect(canEditTask({ ...task, type: "lite" })).toBe(false);
+  expect(canEditTask({ ...task, status: "running" })).toBe(false);
+  expect(canEditTask({ ...task, allowedActions: [] })).toBe(false);
+  const original = { title: "Title", description: "Original", revision: 1 };
+  const edit = { ...original, original };
+  expect(editChanges(edit, original)).toBeUndefined();
+  const latest = { title: "Concurrent", description: "New description" };
+  expect(editChanges({ ...edit, title: "  Edited  " }, latest)).toEqual({ title: "Edited" });
+  expect(editChanges({ ...edit, description: "" }, latest)).toEqual({ description: "" });
+  const description = " \n" + " ".repeat(16382);
+  expect(editChanges({ ...edit, description }, latest)).toEqual({ description });
+  expect(editChanges({ ...edit, description: description + " " }, latest)).toBeUndefined();
+  expect(editChanges({ ...edit, title: " " }, latest)).toBeUndefined();
+  expect(editChanges({ ...edit, title: "x".repeat(251) }, latest)).toBeUndefined();
 });
 
 it("restores a server-scheduled acceptance from a fresh read and obeys permissions", () => {

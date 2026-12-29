@@ -1,5 +1,22 @@
 import type { TaskRow } from "../shared/ytasks.js";
 
+export function canEditTask(task: TaskRow) {
+  return task.type === "ordinary" && task.status === "queued" && task.allowedActions.includes("edit");
+}
+
+type EditableFields = Pick<TaskRow, "title" | "description">;
+export type TaskEdit = EditableFields & { original: EditableFields & Pick<TaskRow, "revision"> };
+
+export function editChanges(edit: TaskEdit, current: EditableFields) {
+  const title = edit.title.trim();
+  if (!title || title.length > 250 || edit.description.length > 16384) return;
+  // Polling may have changed a field the user never touched.
+  const changes: Partial<EditableFields> = {};
+  if (title !== edit.original.title && title !== current.title) changes.title = title;
+  if (edit.description !== edit.original.description && edit.description !== current.description) changes.description = edit.description;
+  return Object.keys(changes).length ? changes : undefined;
+}
+
 const modes = { hide: "скрыты", recent: "за 10 мин", all: "все" };
 export type DoneMode = keyof typeof modes;
 export const doneLabel = (mode: DoneMode) => "Завершённые: " + modes[mode];

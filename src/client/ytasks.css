@@ -148,6 +148,15 @@
 .ytasks-section h3, .ytasks-section h4, .ytasks-section p { margin: 0 0 5px; }
 .ytasks-section h3 small { margin-left: 10px; font-weight: normal; }
 .ytasks-section p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ytasks-edit-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.ytasks-edit-heading h3 { margin: 0; }
+.ytasks-edit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.ytasks-edit label { display: grid; min-width: 0; gap: 4px; }
+.ytasks-edit :is(input, textarea) { min-width: 0; width: 100%; }
+.ytasks-edit textarea { resize: vertical; }
+.ytasks-edit .dialog-actions { flex-wrap: wrap; }
+.ytasks-edit-conflict { border-left: 3px solid var(--warning); padding-left: 10px; }
+.ytasks-edit-conflict strong { color: var(--warning); }
 .ytasks-section progress { display: block; width: 100%; height: 10px; margin: 7px 0; accent-color: var(--success); }
 .ytasks-steps, .ytasks-messages, .ytasks-history { margin: 6px 0 0; padding: 0; list-style: none; }
 .ytasks-steps li, .ytasks-history li { display: flex; gap: 8px; margin-bottom: 4px; }

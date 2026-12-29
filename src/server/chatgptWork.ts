@@ -12,7 +12,7 @@ type Job = {
 };
 type Receipt = { state: "accepted" | "done" | "failed" | "unconfirmed"; detail?: string; conversationUrl?: string; text?: string };
 type Entry = {
-  signature: string; started: number; page?: ChatPage; messageId?: string;
+  signature: string; started: number; page?: ChatPage; awaitingPermit?: boolean; messageId?: string;
   conversationUrl?: string; terminal?: Omit<Receipt, "text">;
 };
 type Driver = Pick<ChatBrowser, "prepare" | "send" | "inspect">;
@@ -51,10 +51,10 @@ export class ChatWork {
       this.journal[deliveryId] = entry;
       writeAgentJson(this.file, this.journal);
     };
-    const report = async (receipt: Receipt) => {
+    const report = async (receipt: Receipt | { state: "sending" }) => {
       if (this.stopped) return;
       const result = await ytasksRequest(this.config, route, { deliveryId, taskId, ...receipt });
-      if (!result.ok || (await result.json()).ok !== true) throw Error("Receipt not acknowledged");
+      if (result.status !== 200 || (await result.json()).ok !== true) throw Error("Receipt not acknowledged");
     };
     const stop = (state: "failed" | "unconfirmed", detail: string) => {
       entry.terminal = { state, detail, conversationUrl: entry.conversationUrl };
@@ -79,12 +79,20 @@ export class ChatWork {
       try { fresh = (await this.jobs()).find(item => item.deliveryId === deliveryId); }
       catch { return stop("failed", "Не удалось проверить назначение перед отправкой"); }
       if (this.stopped || !fresh || fresh.state !== "queued" || signature(fresh) !== digest || fresh.conversationUrl !== job.conversationUrl) return;
-      // Persist before touching the composer. On restart we can observe this
-      // tab, but must never insert or click a second time for this delivery.
       entry.page = page;
+      entry.awaitingPermit = true;
+      save();
+    }
+    if (entry.awaitingPermit) {
+      // YTasks atomically chooses between edit and send. Only this pre-input
+      // handshake is retryable; a restart after the next save is observe-only.
+      if (job.state !== "queued" || this.stopped) return;
+      await report({ state: "sending" });
+      if (this.stopped) return;
+      delete entry.awaitingPermit;
       entry.started = this.now();
       save();
-      try { await this.browser.send(page, text); }
+      try { await this.browser.send(entry.page, text); }
       catch (e) {
         if (e instanceof BrowserRefusal) return stop("failed", e.message);
         // CDP may have disconnected just after the click. Observe only.
