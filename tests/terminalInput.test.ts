@@ -1,7 +1,25 @@
 import { expect, it } from "vitest";
-import { isPassiveMouseMove, isWindowsTerminalReply, restoreConptyMouse } from "../src/client/terminalInput.js";
+import { blocksDirectInput, isPassiveMouseMove, isWindowsTerminalReply, panelPaste, restoreConptyMouse, unlockDuration } from "../src/client/terminalInput.js";
 import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
+
+it("only unlocks direct typing for five minutes, without blocking terminal scroll", () => {
+  expect(unlockDuration).toBe(300000);
+  for (const data of ["a", "\r", "\x03", "\x1b[A", "paste", "\x1b[200~text\x1b[201~", "\x1b[<0;1;1M"]) {
+    expect(blocksDirectInput(true, 0, data)).toBe(true);
+    expect(blocksDirectInput(true, unlockDuration, data, 299999)).toBe(false);
+    expect(blocksDirectInput(true, unlockDuration, data, 300000)).toBe(true);
+    expect(blocksDirectInput(false, 0, data)).toBe(false);
+  }
+  for (const code of [64, 65, 68, 81]) expect(blocksDirectInput(true, 0, "\x1b[<" + code + ";1;1M")).toBe(false);
+  expect(blocksDirectInput(true, 0, "\x1b[<64;1;1Mtext")).toBe(true);
+});
+
+it("submits a single bracketed paste or native shell lines with one final Enter", () => {
+  expect(panelPaste("One\r\n  two\nthree", true)).toBe("\x1b[200~One\n  two\nthree\x1b[201~\r");
+  expect(panelPaste("echo 1\necho 2", false)).toBe("echo 1\recho 2\r");
+  expect(() => panelPaste("bad\x1b[201~", true)).toThrow();
+});
 
 it("excludes only passive SGR motion from console input", () => {
   for (const code of [35, 39, 43, 51, 63]) expect(isPassiveMouseMove("\x1b[<" + code + ";132;20M")).toBe(true);

@@ -1,6 +1,11 @@
 const threadId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const codexLauncher = /^(?:call\s+)?(?:"(?:[^"\r\n]*[\\/])?y?codex(?:\.(?:exe|cmd|bat))?"|(?:[^\s"&|]*[\\/])?y?codex(?:\.(?:exe|cmd|bat))?)(?=\s|$)/i;
 
+export function launchesCodex(command: string): boolean {
+  const commands = command.match(/(?:"[^"]*"|'[^']*'|[^"'&|\r\n])+/g) ?? [];
+  return commands.some(part => codexLauncher.test(part.trimStart()));
+}
+
 export function codexThreadLink(consoleRecord: {
   command: string;
   readonly?: boolean;
@@ -14,7 +19,6 @@ export function codexThreadLink(consoleRecord: {
   if (typeof value !== "string") return undefined;
   const id = value.trim();
   if (!threadId.test(id)) return undefined;
-  const commands = consoleRecord.command.match(/(?:"[^"]*"|'[^']*'|[^"'&|\r\n])+/g) ?? [];
-  if (!commands.some(command => codexLauncher.test(command.trimStart()))) return undefined;
+  if (!launchesCodex(consoleRecord.command)) return undefined;
   return `codex://threads/${id}`;
 }

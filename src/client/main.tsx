@@ -11,7 +11,8 @@ import { isPassiveMouseMove, isWindowsTerminalReply, restoreConptyMouse } from "
 import { currentScreenText } from "./terminalScreen.js";
 import { ScreenSelection, type ScreenSnapshot } from "./ScreenSelection.js";
 import { PinnedText } from "./PinnedTextPanel.js";
-import { codexThreadLink } from "./codexThreadLink.js";
+import { codexThreadLink, launchesCodex } from "./codexThreadLink.js";
+import { ConsoleInputPanel, useInputPanel } from "./ConsoleInputPanel.js";
 import { unreadCards } from "./cards.js";
 import { readableForeground } from "../shared/colors.js";
 import { isTempProject } from "../shared/consoleProjects.js";
@@ -1136,6 +1137,8 @@ function TerminalPane({
   const canRestart = !isReadonly && consoleRecord.status !== "idle" && consoleRecord.status !== "exited";
   const terminalBackground = consoleRecord.backgroundColor?.[theme] ?? terminalThemes[theme].background;
   const codexGuiUrl = codexThreadLink(consoleRecord);
+  const panel = useInputPanel(consoleRecord.id, consoleRecord.lastStartedAt);
+  const hasInput = !isReadonly && !consoleRecord.runtimeAgent;
   const pinned = <PinnedText key={`pinned-${consoleRecord.id}`} consoleId={consoleRecord.id} cwd={consoleRecord.cwd} text={consoleRecord.pinned_text} variables={consoleRecord.pinnedVariables} />;
 
   const gathering = consoleRecord.gatherErrors !== false;
@@ -1217,7 +1220,7 @@ function TerminalPane({
     terminalRef.current = terminal;
 
     const sendInput = (data: string) => {
-      if (isReadonly || consoleRecord.runtimeAgent || isWindowsTerminalReply(consoleRecord.shell, data) || isPassiveMouseMove(data)) return;
+      if (!hasInput || panel.blocks(data) || isWindowsTerminalReply(consoleRecord.shell, data) || isPassiveMouseMove(data)) return;
       if (socketRef.current?.readyState === WebSocket.OPEN) {
         socketRef.current.send(JSON.stringify({ type: "input", consoleId: consoleRecord.id, data }));
       } else {
@@ -1448,7 +1451,7 @@ function TerminalPane({
               </label>
               {consoleRecord.gatherErrorsOverride !== undefined ? <button className="gather-errors-reset" title="Use project default" aria-label="Use project default for Gather errors" disabled={gatherBusy} onClick={() => void changeGatherErrors(null)}>&#8634;</button> : null}
               <button onClick={() => void markCardsRead()}>Mark read</button>
-              <button onClick={() => post("signal", { signal: "ctrl+c" })}>Ctrl+C</button>
+              <button disabled={hasInput && panel.open && !panel.unlocked} onClick={() => post("signal", { signal: "ctrl+c" })}>Ctrl+C</button>
               {!consoleRecord.runtimeAgent ? <button onClick={() => post(canRestart ? "restart" : "start")}>{canRestart ? "Restart" : "Start"}</button> : null}
               {consoleRecord.nativeCli && canRestart ? <button disabled={nativeBusy} onClick={() => void toggleNative()}>{consoleRecord.nativeCli.visible ? "Скрыть native cli" : "Показать native cli"}</button> : null}
               {consoleRecord.project === "Default" || canRestart || consoleRecord.runtimeAgent ? <button onClick={onClose}>{consoleRecord.project === "Default" && !canRestart ? "Delete" : "Close"}</button> : null}
@@ -1467,6 +1470,17 @@ function TerminalPane({
         <div ref={hostRef} className="terminal-host" hidden={!isReadonly && !canRestart} inert={Boolean(screenSelection)} />
         {!isReadonly && !canRestart && !consoleRecord.runtimeAgent ? <DisabledConsoleOverlay consoleRecord={consoleRecord} /> : null}
         {screenSelection?.consoleId === consoleRecord.id ? <ScreenSelection snapshot={screenSelection.snapshot} onClose={closeScreenSelection} /> : null}
+        <ConsoleInputPanel id={consoleRecord.id} panel={panel} visible={hasInput} ready={screenReady && canRestart}
+          codex={launchesCodex(consoleRecord.command)} bracketed={() => !!terminalRef.current?.modes.bracketedPasteMode}
+          onToggle={() => {
+            panel.toggle();
+            window.requestAnimationFrame(() => {
+              if (consoleIdRef.current !== consoleRecord.id) return;
+              scrollToTerminal("auto");
+              if (panel.open) terminalRef.current?.focus();
+              else stageRef.current?.querySelector<HTMLTextAreaElement>(".input-panel textarea")?.focus();
+            });
+          }} />
       </div>
       {debugMode ? <ErrorDebugPanel matches={cards.map((card) => ({ id: card.id, createdAt: card.createdAt, line: card.title, reason: `${card.kind} ${card.category}` }))} /> : null}
       {!atTerminal ? (
