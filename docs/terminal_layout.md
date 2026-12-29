@@ -42,9 +42,14 @@ command surface as the terminal destination too.
 
 ### Local input panel (2026-12-29, #70)
 
-Interactive terminals have a collapsed tab at the bottom of the terminal stage.
+Interactive terminals have a collapsed tab at the bottom of the window.
 The expanded 150 px panel keeps a separate draft per console in page memory.
-Only the expansion preference is persisted in localStorage by console ID.
+Folder settings (2026-12-29, #80) store `inputPanelOpen` with the folder.
+Existing folders without this setting and new folders default to open for
+`codexes` and `AGENTS_TEMP` (case-insensitive), collapsed elsewhere.
+All existing and new interactive slots inherit that value unless the user
+explicitly expanded or collapsed their panel in this browser. That preference
+is kept in localStorage by console ID. Unlocking alone is not an override.
 Output-only PM2 views and Runtime agents retain their own input policies.
 
 Enter inserts a line break. Ctrl+Enter or the send icon submits to the original
