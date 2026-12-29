@@ -1,4 +1,4 @@
-import type { TaskRow } from "../shared/ytasks.js";
+import type { TaskBoard, TaskRow } from "../shared/ytasks.js";
 
 export function canEditTask(task: TaskRow) {
   return task.type === "ordinary" && (task.status === "draft" || task.status === "queued") && task.allowedActions.includes("edit");
@@ -22,18 +22,38 @@ export type DoneMode = keyof typeof modes;
 export const doneLabel = (mode: DoneMode) => "Завершённые: " + modes[mode];
 export const nextMode = (mode: DoneMode): DoneMode => mode === "hide" ? "recent" : mode === "recent" ? "all" : "hide";
 
-export function byAssignee(rows: TaskRow[]) {
+function groupKey(task: TaskRow) {
+  // Lite shares one service actor across all projects and modules.
+  return task.type === "lite"
+    ? JSON.stringify([task.project, task.classLikeId || task.assignee.name])
+    : task.assignee.id;
+}
+
+export class BoardOrder {
+  readonly ids = new Set<number>();
+  readonly groups = new Map<string, number>();
+
+  remember(page: Pick<TaskBoard, "tasks" | "orderIds">) {
+    // The server applies these IDs before pagination. Never drop filtered IDs.
+    for (const id of page.orderIds ?? []) this.ids.add(id);
+    for (const task of page.tasks) {
+      const key = groupKey(task);
+      if (!this.groups.has(key)) this.groups.set(key, this.groups.size);
+    }
+  }
+}
+
+export function byAssignee(rows: TaskRow[], order?: BoardOrder) {
   const groups = new Map<string, TaskRow[]>();
   for (const task of rows) {
-    // Lite shares one service actor across all projects and modules.
-    const key = task.type === "lite"
-      ? JSON.stringify([task.project, task.classLikeId || task.assignee.name])
-      : task.assignee.id;
+    const key = groupKey(task);
     const group = groups.get(key);
     if (group) group.push(task);
     else groups.set(key, [task]);
   }
-  return groups;
+  if (!order) return groups;
+  const rank = (key: string) => order.groups.get(key) ?? order.groups.size;
+  return new Map([...groups].sort(([a], [b]) => rank(a) - rank(b)));
 }
 
 const startDay = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long" });

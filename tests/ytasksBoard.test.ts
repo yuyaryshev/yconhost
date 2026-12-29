@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { acceptanceControl, acceptActionItems, autoConfirmDelay, boardStart, byAssignee, canEditTask, draftControls, draftCountdown, duration, editChanges, nextMode } from "../src/client/ytasksBoard.js";
+import { acceptanceControl, acceptActionItems, autoConfirmDelay, BoardOrder, boardStart, byAssignee, canEditTask, draftControls, draftCountdown, duration, editChanges, nextMode } from "../src/client/ytasksBoard.js";
 import type { TaskRow } from "../src/shared/ytasks.js";
 
 const row = (id: number, project: string, name: string, classLikeId?: string) => ({
@@ -7,6 +7,27 @@ const row = (id: number, project: string, name: string, classLikeId?: string) =>
   assignee: { name, id: classLikeId ? "symcode_lite" : name, consoleId: null },
   status: "review", allowedActions: ["accept"]
 } as TaskRow);
+
+it("retains off-page and filtered ranks and appends new IDs until the board reopens", () => {
+  const order = new BoardOrder();
+  order.remember({ orderIds: [8, 4, 2, 1], tasks: [row(8, "A", "owner"), row(4, "A", "agent")] });
+  order.remember({ orderIds: [2, 1, 9], tasks: [row(9, "B", "new")] });
+  order.remember({ orderIds: [4, 2, 1, 9], tasks: [row(4, "A", "agent"), row(2, "A", "owner")] });
+  expect([...order.ids]).toEqual([8, 4, 2, 1, 9]);
+  const visible = [row(4, "A", "agent"), row(2, "A", "owner"), row(1, "A", "owner"), row(9, "B", "new")];
+  expect([...byAssignee(visible, order).values()].flat().map(t => t.id)).toEqual([2, 1, 4, 9]);
+  const reopened = new BoardOrder();
+  expect([...reopened.ids]).toEqual([]);
+  reopened.remember({ orderIds: [4, 2, 1, 9], tasks: visible });
+  expect([...byAssignee(visible, reopened).keys()]).toEqual(["agent", "owner", "new"]);
+});
+
+it("preserves separate Lite module positions after their leading rows disappear", () => {
+  const order = new BoardOrder();
+  const items = [row(8, "A", "A.M", "M"), row(7, "B", "B.M", "M"), row(6, "A", "A.M", "M")];
+  order.remember({ orderIds: [8, 7, 6], tasks: items });
+  expect([...byAssignee(items.slice(1), order).values()].flat().map(t => t.id)).toEqual([6, 7]);
+});
 
 it("cycles only the three server-side done modes", () => {
   expect(nextMode("hide")).toBe("recent");

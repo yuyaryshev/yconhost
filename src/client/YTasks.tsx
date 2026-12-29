@@ -4,7 +4,7 @@ import { Dialog, DialogDismiss, DialogHeading, Menu, MenuButton, MenuItem, MenuP
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
 import { inWork, repeatDuration, useTaskAlerts, type UpdatePage } from "./ytasksAlerts.js";
-import { acceptanceControl, acceptanceDelay, acceptActionItems, autoConfirmDelay, boardStart, byAssignee, canEditTask, doneLabel, draftControls, draftCountdown, duration, editChanges, nextMode, type DoneMode, type TaskEdit } from "./ytasksBoard.js";
+import { acceptanceControl, acceptanceDelay, acceptActionItems, autoConfirmDelay, BoardOrder, boardStart, byAssignee, canEditTask, doneLabel, draftControls, draftCountdown, duration, editChanges, nextMode, type DoneMode, type TaskEdit } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
 type Store = ReturnType<typeof useDialogStore>;
@@ -40,16 +40,20 @@ async function invoke<T>(verb: "read" | WriteVerb, body: Payload, signal?: Abort
   return value as T;
 }
 
-function useRead<T>(body: Payload | null, version = 0, period = 1800, keepPrevious = false) {
+function useRead<T>(body: Payload | null, version = 0, period = 1800, keepPrevious = false,
+  read?: (body: Payload, signal: AbortSignal) => Promise<T>) {
   const key = body ? JSON.stringify(body) : "";
   const [state, setState] = useState<{ key: string; data?: T; error?: string }>({ key: "" });
   useEffect(() => {
-    if (!key) return;
+    if (!key) {
+      if (keepPrevious) setState({ key: "" });
+      return;
+    }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const data = await invoke<T>("read", JSON.parse(key), controller.signal);
+        const data = await (read ? read(JSON.parse(key), controller.signal) : invoke<T>("read", JSON.parse(key), controller.signal));
         if (!controller.signal.aborted) setState({ key, data });
       } catch (error) {
         if (!controller.signal.aborted) setState(previous => ({ key, data: previous.key === key ? previous.data : undefined, error: (error as Error).message }));
@@ -57,7 +61,7 @@ function useRead<T>(body: Payload | null, version = 0, period = 1800, keepPrevio
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [key, version, period]);
+  }, [key, version, period, keepPrevious, read]);
   return state.key === key || keepPrevious && key ? state : { key };
 }
 
@@ -306,6 +310,12 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
   const columnCount = groupByAssignee ? 5 : 6;
   const alerts = useTaskAlerts(readUpdate);
   const open = dialog.useState("open");
+  const order = React.useMemo(() => new BoardOrder(), [open]);
+  const readBoard = React.useCallback(async (body: Payload, signal: AbortSignal) => {
+    const page = await invoke<TaskBoard>("read", { ...body, orderIds: [...order.ids] }, signal);
+    if (!signal.aborted) order.remember(page);
+    return page;
+  }, [order]);
   const [q, setQ] = useState(""); const [debounced, setDebounced] = useState("");
   const [project, setProject] = useState(""); const [status, setStatus] = useState(""); const [assigneeId, setAssignee] = useState("");
   const [offset, setOffset] = useState(0); const [collapsed, setCollapsed] = useState<string[]>([]);
@@ -321,7 +331,7 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
   const { data, error } = useRead<TaskBoard>(open && !showInbox ? {
     view: "board", doneMode, offset, limit: 50, ...(debounced ? { q: debounced } : {}), ...(project ? { project } : {}),
     ...(status ? { status } : {}), ...(assigneeId ? { assigneeId } : {}), ...(quickFilter ? { quick: quickFilter === "quick" } : {})
-  } : null, version, 1800, true);
+  } : null, version, 1800, true, readBoard);
   const draftAction = useAction();
   const now = Date.now();
   useEffect(() => {
@@ -402,7 +412,7 @@ export function YTasksBoard({ dialog, onOpen, onConsole, groupByAssignee = true 
         {boardGroups.map(([type, label]) => {
           const rows = data.tasks.filter(row => row.type === type);
           const hidden = collapsed.includes(type);
-          const groups = groupByAssignee ? byAssignee(rows) : new Map([["all", rows]]);
+          const groups = groupByAssignee ? byAssignee(rows, order) : new Map([["all", rows]]);
           return <tbody key={type}><tr className="ytasks-group"><th colSpan={columnCount} scope="rowgroup"><button aria-expanded={!hidden} onClick={() => setCollapsed(current => hidden ? current.filter(value => value !== type) : [...current, type])}>{hidden ? "›" : "⌄"} {label} <small>({rows.length})</small></button></th></tr>
             {!hidden ? Array.from(groups, ([key, group]) => <React.Fragment key={key}>
               {groupByAssignee ? <tr className="ytasks-assignee"><th colSpan={columnCount}>
