@@ -35,6 +35,34 @@ stacking context. Ordinary shell wheel handling, initial console selection and t
 Scroll to terminal button all target the shared body; stopped consoles use their
 command surface as the terminal destination too.
 
+### Local input panel (2026-12-29, #70)
+
+Interactive terminals have a collapsed tab at the bottom of the terminal stage.
+The expanded 150 px panel keeps a separate draft per console in page memory.
+Only the expansion preference is persisted in localStorage by console ID.
+Output-only PM2 views and Runtime agents retain their own input policies.
+
+Enter inserts a line break. Ctrl+Enter or the send icon submits to the original
+console. Codex messages use the checked text operation with
+`waitForUserConfirmation:false`. Explicit slash/shell commands and other
+terminals use raw input with a final Enter and bracketed paste when enabled.
+Plain command shells process each line as a command. A rejected or uncertain
+submission retains the text; inspect the terminal before any manual retry.
+
+Opening the panel blocks direct web terminal input including paste and the
+toolbar Ctrl+C, not wheel scrolling, the native window or server-side YTasks.
+Double-click the lock to unlock this run for five minutes or relock early.
+Switching consoles does not restart the deadline. Collapsing restores normal
+input. Reopening or reloading starts locked.
+
+Checked in Playwright on 4348 with an isolated YCodex profile and loopback
+model and work fixtures. During a local draft, YTasksWork delivered its signal;
+the session journal then recorded the multiline Ctrl+Enter message separately,
+each exactly once. YCodex can hide its shortcuts while composing; the server
+must include the final row when verifying session ID and status before Enter.
+Also checked cmd.exe, lock expiry with accelerated browser time, tab switching,
+reload, clipboard input, failed submission and layout at 1920, 1366 and 390 px.
+
 ### Mouse wheel after reconnect (2026-12-25)
 
 Applications that request mouse tracking receive the wheel via xterm. ConPTY
