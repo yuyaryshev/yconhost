@@ -9,8 +9,8 @@ import { AcceptActionMenu, alertLabels, deliveryReasons, invoke, useAction, useB
 import { acceptanceControl, acceptanceDelay, boardStart, BoardOrder, doneLabel, duration, newerReceipt, nextMode,
   type ConsoleTarget, type DoneMode } from "./ytasksBoard.js";
 import { inWork } from "./ytasksAlerts.js";
-import { stackLayout, conditionText, displayState, groupTasks, isEditableDraft, lanes, placeDispatched, visibilityLabels,
-  type Job, type Lane, type Page, type Visibility } from "./ytasksTwoModel.js";
+import { stackLayout, conditionText, displayState, editorCondition, groupTasks, isEditableDraft, lanes, matchesJob, placeDispatched, taskNumber, visibilityLabels, wireCondition,
+  type Condition, type Job, type Lane, type Page, type Visibility } from "./ytasksTwoModel.js";
 import { DraftEditor, Schedule, validCondition } from "./YTasksTwoDraft.js";
 import { sendOnEnter } from "./ytasksSend.js";
 import "./ytasksTwo.css";
@@ -51,11 +51,12 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
   const reason = state === "sending" ? null : job.deliveryReason || (job.deliveryFailure && (deliveryReasons[job.deliveryFailure.code] || job.deliveryFailure.code))
     || job.chatgpt?.detail;
   const wait = job.blockedBy;
-  const note = (job.startPending || job.dispatchAt) && job.startCondition ? conditionText(job.startCondition, page.actors)
+  const condition = editorCondition(job);
+  const note = (job.startPending || job.dispatchAt) && condition ? conditionText(condition, page.actors)
     : wait?.reason === "Time" ? conditionText({ kind: "time", until: wait.until }, page.actors)
-    : wait?.reason === "AnotherTask" ? "Зависит от №" + wait.dependsOn : undefined;
+    : wait?.reason === "AnotherTask" ? "Зависит от " + taskNumber(wait.dependsOn, job.dependsOnShortId) : undefined;
   const answer = job.questions?.filter(q => q.author.id === "owner" && q.answer).at(-1);
-  const [schedule, configure] = useState<Job["startCondition"]>();
+  const [schedule, configure] = useState<Condition | null>();
   const canSchedule = job.status === "queued" && job.allowedActions.includes("setStartCondition");
   async function acceptJob() {
     if (!accept) return;
@@ -68,7 +69,8 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
     onClick={acceptJob}>{accept.deadline ? <Undo2 /> : <Check />}</button>;
   return <article className="two-card two-job" data-task={job.id} data-state={state} data-dispatch-at={job.dispatchAt}>
     <div className="two-line two-meta">
-      <button className="two-id" onClick={() => ctx.onOpen(job.id)}>№{job.id}</button>
+      <button className="two-id" onClick={() => ctx.onOpen(job.id)}>{taskNumber(job.id, job.shortId)}</button>
+      {job.parentId && <button className="two-id" onClick={() => ctx.onOpen(job.parentId!)}>из {taskNumber(job.parentId, job.parentShortId)}</button>}
       {job.quick && <Zap size={14} aria-label="Быстрое поручение" />}
       <span className="two-actor"><span>от:</span> {job.reporter.name}</span>
       {job.dispatchAt && <time title={new Date(job.dispatchAt).toLocaleString("ru")}>
@@ -78,9 +80,9 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
       <span className="two-status">{label} <Icon size={16} /></span>
     </div>
     <div className="two-line">
-      <button className="two-title" onClick={() => ctx.onOpen(job.id)}>{job.title || job.description?.slice(0, 120) || "Задача №" + job.id}</button>
+      <button className="two-title" onClick={() => ctx.onOpen(job.id)}>{job.title || job.description?.slice(0, 120) || "Задача " + taskNumber(job.id, job.shortId)}</button>
       {canSchedule && <button className="two-icon" aria-label="Изменить условие запуска" title="Изменить условие запуска"
-        onClick={() => configure(schedule === undefined ? job.startCondition ?? null : undefined)}><GitBranch /></button>}
+        onClick={() => configure(schedule === undefined ? condition : undefined)}><GitBranch /></button>}
       {(inWork(job.status) || watch) && <button className="two-icon two-bell" data-mode={mode} aria-label={alertLabels[mode][0]} title={alertLabels[mode][1]}
         onClick={() => alerts.cycle(job.id, page.cursor)}>{watch ? <BellRing /> : <Bell />}</button>}
     </div>
@@ -88,7 +90,7 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
       <Schedule value={schedule} actors={page.actors} change={configure} />
       <button className="two-icon" title="Сохранить условие" aria-label="Сохранить условие" disabled={action.busy || !validCondition(schedule)}
         onClick={async () => {
-          if (await action.send({ action: "setStartCondition", taskId: job.id, expectedRevision: job.revision, startCondition: schedule })) configure(undefined);
+          if (await action.send({ action: "setStartCondition", taskId: job.id, expectedRevision: job.revision, startCondition: wireCondition(schedule) })) configure(undefined);
           refresh();
         }}><Check /></button>
     </div>}
@@ -134,7 +136,7 @@ function Correspondence({ lane, finish, onOpen }: { lane: Lane; finish: () => vo
   return <section className="two-card two-linked" data-for={job.id} data-question={question?.id}>
     <div className="two-line">
       <MessageCircleQuestion size={17} />
-      <b>{incoming ? "Ответ" : "Вопрос"} · {who.name} · <button className="two-id" onClick={() => onOpen(job.id)}>№{job.id}</button></b>
+      <b>{incoming ? "Ответ" : "Вопрос"} · {who.name} · <button className="two-id" onClick={() => onOpen(job.id)}>{taskNumber(job.id, job.shortId)}</button></b>
       {editable && <div className="two-tools">
         {!question && <button className="two-icon" title="Закрыть вопрос" aria-label="Закрыть вопрос" onClick={() => { sessionStorage.removeItem(key); finish(); }}><X /></button>}
         <button className="two-icon two-send" title="Отправить (Ctrl+Enter)" aria-keyshortcuts="Control+Enter" aria-label={incoming ? "Отправить ответ" : "Отправить вопрос"}
@@ -358,8 +360,6 @@ export function YTasksTwo({ dialog, alerts, onOpen, consoles, onConsole }: Board
     focus.current = undefined;
   }, [data, receipts]);
   const query = search?.trim().toLowerCase();
-  const matches = (task: Job) => !query || [task.title, task.description, task.project, task.assignee.name, task.reporter.name, "№" + task.id,
-    ...(task.questions ?? []).map(q => q.text)].some(s => s?.toLowerCase().includes(query));
   const tasks = useMemo(() => {
     const rank = new Map(Array.from(order.ids, (id, i) => [id, i]));
     return (data?.tasks ?? []).map(row => {
@@ -367,7 +367,7 @@ export function YTasksTwo({ dialog, alerts, onOpen, consoles, onConsole }: Board
       return receipt && newerReceipt(receipt, row) ? receipt : row;
     }).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
   }, [data, order, receipts]);
-  const groups = groupTasks(tasks.filter(matches), mode, order);
+  const groups = groupTasks(tasks.filter(task => matchesJob(task, query)), mode, order);
   const choices = new Map(data?.actors.filter(a => a.id !== "symcode_lite").map(a => [a.id, a.name]));
   const available = new Set(consoles.map(c => c.id));
   const links = new Map(data?.actors.filter(a => a.consoleId && available.has(a.consoleId)).map(a => [a.id, a.consoleId!]));

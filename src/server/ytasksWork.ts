@@ -16,7 +16,7 @@ const hour = 60 * 60 * 1000;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const service = "YTasks";
 type Work = {
-  consoleId: string; sessionId: string; taskId: number; deliveryId: string; wakeId?: string;
+  consoleId: string; sessionId: string; taskId: number; shortId?: number | null; deliveryId: string; wakeId?: string;
   signal: string; cliSignal?: string; status: "queued" | "running" | "waiting" | "blocked" | "review";
   autoTrustFolder?: boolean;
   deliveryFailure?: { code: string; at: string } | null;
@@ -34,19 +34,24 @@ function signalId(item: Work) {
   return item.status === "queued" ? item.deliveryId : wakeStatuses.has(item.status) ? item.wakeId : undefined;
 }
 
-export function taskSignal(id: string) {
-  return "YTasks. Run node D:/b/Mine/GIT_Work/YTasks/scripts/agent.js " + id + " read and follow the instructions.";
+function signalPrefix(shortId?: number | null) {
+  return shortId == null ? "YTasks." : "YTasks #" + shortId + ".";
+}
+
+export function taskSignal(id: string, shortId?: number | null) {
+  return signalPrefix(shortId) + " Run node D:/b/Mine/GIT_Work/YTasks/scripts/agent.js " + id + " read and follow the instructions.";
 }
 
 function matchesTaskSignal(item: Work) {
-  return item.signal === taskSignal(item.deliveryId) ||
-    item.signal === `YTasks. Use local MCP ytasks_agent_read with deliveryId=${item.deliveryId} and follow the instructions.`;
+  if (item.shortId != null && (!Number.isSafeInteger(item.shortId) || item.shortId < 1)) return false;
+  return item.signal === taskSignal(item.deliveryId, item.shortId) ||
+    item.signal === `${signalPrefix(item.shortId)} Use local MCP ytasks_agent_read with deliveryId=${item.deliveryId} and follow the instructions.`;
 }
 
 function deliveryText(item: Work, row: ConsoleRecord) {
   if (!claudeResume(row.command)) return item.signal;
   // Older YTasks snapshots expose only the validated Codex signal.
-  const cli = taskSignal(item.deliveryId);
+  const cli = taskSignal(item.deliveryId, item.shortId);
   if (item.cliSignal === undefined || item.cliSignal === cli) return cli;
 }
 
@@ -183,7 +188,7 @@ export class YTasksWork {
     const key = signalId(item);
     if (!key || this.stopped || this.observations.get(key) === code) return;
     const { taskId, deliveryId, wakeId } = item;
-    const channel = deliveryText(item, row) === taskSignal(deliveryId) ? "cli" : "mcp";
+    const channel = deliveryText(item, row) === taskSignal(deliveryId, item.shortId) ? "cli" : "mcp";
     try {
       const response = await ytasksRequest(this.config, "/internal/yconsole/receipt",
         { taskId, deliveryId, wakeId, channel, operation: "observe", code });
@@ -209,7 +214,7 @@ export class YTasksWork {
   private async receipt(item: Work, row: ConsoleRecord, code?: string) {
     if (this.stopped) return false;
     const { taskId, deliveryId, wakeId } = item;
-    const channel = deliveryText(item, row) === taskSignal(deliveryId) ? "cli" : "mcp";
+    const channel = deliveryText(item, row) === taskSignal(deliveryId, item.shortId) ? "cli" : "mcp";
     const response = await ytasksRequest(this.config, "/internal/yconsole/receipt",
       { taskId, deliveryId, wakeId, channel, operation: code ? "fail" : "check", code });
     if (!response.ok) throw Error("YTasks receipt HTTP " + response.status);

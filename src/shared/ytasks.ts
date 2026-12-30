@@ -11,6 +11,10 @@ export type TaskRow = {
   createdAt: string; updatedAt: string; progress: TaskProgress | null; result: string | null;
   startedAt: string | null; completedAt: string | null; classLikeId?: string;
   autoConfirmAt?: string | null;
+  shortId?: number | null; generation?: number | null;
+  parentId?: number | null; parentShortId?: number | null;
+  dependsOnShortId?: number | null; startConditionShortId?: number | null;
+  startCondition?: TaskCondition | null;
   dispatchAt?: string | null;
   deliveryFailure?: { code: string; at: string } | null;
   acceptAt?: string | null;
@@ -24,7 +28,11 @@ export type TaskEvent = { id: number; kind: string; actor: TaskActor; taskId: nu
 export type TaskDetail = { task: TaskRow; messages: TaskMessage[]; events: TaskEvent[] };
 export type TaskHistory = { events: TaskEvent[]; calls: { callId: string; method: string; requestId: string; createdAt: string }[]; total: number; limit: number; offset: number };
 export type TaskBoard = { cursor: number; tasks: TaskRow[]; orderIds?: number[]; total: number; limit: number; offset: number; actors: TaskActor[]; projects: string[]; statuses: { id: string; label: string }[]; allowedActions: string[] };
-export type TaskInbox = { items: { id: number; taskId: number; kind: string; text: string; createdAt: string; readAt: string | null }[]; total: number; limit: number; offset: number };
+export type TaskCondition = { kind: "time"; until: string } | { kind: "submitted"; taskId: number } | { kind: "free"; consoleId: string };
+export type TaskInbox = { items: {
+  id: number; taskId: number; shortId?: number | null; contextId?: number | null; contextShortId?: number | null;
+  kind: string; text: string; createdAt: string; readAt: string | null;
+}[]; total: number; limit: number; offset: number };
 export type TaskOccupancy = "sleeping" | "free" | "busy" | "draft" | "unknown";
 export type TaskDeliveryState = {
   consoleId: string; occupancy: TaskOccupancy; sessionId: string | null; generation: string | null;

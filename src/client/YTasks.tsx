@@ -9,6 +9,7 @@ import { chatAddress, destinationError, type ChatDestination, type ChatTargets }
 import { resultItems } from "../shared/ytasksResultActions.js";
 import { ResultEntries } from "./YTasksResults.js";
 import { sendOnEnter } from "./ytasksSend.js";
+import { taskNumber } from "./ytasksTwoModel.js";
 
 type Store = ReturnType<typeof useDialogStore>;
 type Payload = Record<string, unknown>;
@@ -41,6 +42,41 @@ export async function invoke<T>(verb: "read" | WriteVerb, body: Payload, signal?
   const value = await response.json();
   if (!response.ok) throw new Error(value.error?.message || (typeof value.error === "string" ? value.error : `YTasks: HTTP ${response.status}`));
   return value as T;
+}
+
+// A typed number is not an ID. Clear the old target immediately and only
+// enable the action again after resolving the current assignment of the number.
+export function TaskNumberInput({ taskId, shortId, change }: {
+  taskId: number; shortId?: number | null; change: (id: number, number: number) => void;
+}) {
+  const [error, setError] = useState("");
+  const latest = useRef(change);
+  latest.current = change;
+  useEffect(() => {
+    if (taskId || !shortId) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const { task } = await invoke<TaskDetail>("read", { view: "task", shortId }, controller.signal);
+        if (controller.signal.aborted) return;
+        if (task.shortId !== shortId || !Number.isSafeInteger(task.id) || task.id < 1) throw Error();
+        latest.current(task.id, shortId);
+      } catch {
+        if (!controller.signal.aborted) setError("Не удалось найти задачу №" + shortId);
+      }
+    }, 220);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [taskId, shortId]);
+  return <>
+    <input type="text" inputMode="numeric" aria-label="Номер задачи" placeholder={taskId ? "ID " + taskId : "№"}
+      value={shortId || ""} onChange={e => {
+        const value = e.target.value.trim().replace(/^[#№]\s*/, "");
+        if (!/^\d*$/.test(value) || !Number.isSafeInteger(+value)) return;
+        setError("");
+        change(0, +value);
+      }} />
+    {error && <span role="alert" className="form-error">{error}</span>}
+  </>;
 }
 
 const boardPeriod = (page: TaskBoard) => page.tasks.some(task => task.dispatchAt) ? 450 : 1800;
@@ -146,7 +182,7 @@ export function YTasksRecent({ consoleId, occupancy = "unknown", onOpen }: { con
   const { data, error } = useRead<TaskBoard>({ view: "board", consoleId, limit: 3 }, 0, 2500);
   return <section className="ytasks-recent" aria-label="Последние задачи исполнителя">
     <div className="ytasks-occupancy" role="status" data-occupancy={occupancy}><i aria-hidden="true" />{occupancyLabels[occupancy]}</div>
-    {data?.tasks.slice(0, 3).map(task => <button key={task.id} type="button" className="ytasks-recent-row" data-status={task.status} data-dispatch-at={task.dispatchAt} onClick={() => onOpen(task.id)}><Status task={task} /><span title={task.title}>{task.quick && <QuickMark />}{task.title}</span></button>)}
+    {data?.tasks.slice(0, 3).map(task => <button key={task.id} type="button" className="ytasks-recent-row" data-status={task.status} data-dispatch-at={task.dispatchAt} onClick={() => onOpen(task.id)}><Status task={task} /><span title={task.title}>{task.quick && <QuickMark />}{taskNumber(task.id, task.shortId)} {task.title}</span></button>)}
     {error ? <small role="status">Нет связи с YTasks</small> : data && !data.tasks.length ? <small>Нет задач</small> : null}
   </section>;
 }
@@ -208,7 +244,7 @@ function AcceptanceButton({ control, disabled, onAction }: {
 export function AcceptActionMenu({ task, action, refresh }: {
   task: TaskRow; action: ReturnType<typeof useAction>; refresh: () => void;
 }) {
-  const [created, setCreated] = useState<number>();
+  const [created, setCreated] = useState<string>();
   const [openRevision, setOpenRevision] = useState<number>();
   const [closing, setClosing] = useState(false);
   const items = acceptActionItems(task);
@@ -227,7 +263,7 @@ export function AcceptActionMenu({ task, action, refresh }: {
     setOpenRevision(undefined);
     setClosing(false);
     // Unlike accept, the response describes a new assignment, never the reviewed task.
-    if (result) setCreated(result.task.id);
+    if (result) setCreated(taskNumber(result.task.id, result.task.shortId));
     refresh();
   }
   return <>
@@ -242,7 +278,7 @@ export function AcceptActionMenu({ task, action, refresh }: {
           onClick={() => void run(text)}>{text}</MenuItem>)}
       </Menu>
     </MenuProvider>
-    {created != null ? <span role="status" className="ytasks-created">Создано поручение №{created}</span> : null}
+    {created != null ? <span role="status" className="ytasks-created">Создано поручение {created}</span> : null}
   </>;
 }
 
@@ -417,13 +453,15 @@ export function YTasksBoard({ dialog, consoles, onOpen, onConsole, groupByAssign
     </div>
     {Object.entries(alerts.watches).map(([id, watch]) => watch.started !== undefined ?
       <div key={id} className="ytasks-ringing">
-        <button className="ytasks-text-button" onClick={() => onOpen(+id)}>Задача №{id}</button>
+        <button className="ytasks-text-button" onClick={() => onOpen(+id)}>Задача {taskNumber(+id, watch.shortId)}</button>
         <span>{watch.mode === "repeat" ? "Оповещения до " + time(new Date(watch.started + repeatDuration).toISOString()) : "Оповещение"}</span>
         <button className="secondary-button" onClick={() => alerts.stop(+id)}>Выключить</button>
       </div> : null)}
     {showInbox ? <>
       {inbox.error || action.error ? <p role="alert" className="form-error">{inbox.error || action.error}</p> : !inbox.data ? <p role="status">Загрузка...</p> : null}
-      <ol className="ytasks-notifications">{inbox.data?.items.map(item => <li key={item.id}><button className="ytasks-title-link" onClick={() => onOpen(item.taskId)}><span>#{item.taskId}</span>{item.text}</button><time dateTime={item.createdAt} title={fullTime(item.createdAt)}>{time(item.createdAt)}</time>{item.readAt ? <small>Прочитано</small> : <button className="secondary-button" disabled={action.busy} onClick={() => void action.send<{ ok: true }>({ action: "ack", notificationId: item.id }).then(result => { if (result) setVersion(value => value + 1); })}>Отметить прочитанным</button>}</li>)}</ol>
+      <ol className="ytasks-notifications">{inbox.data?.items.map(item => <li key={item.id}><button className="ytasks-title-link" onClick={() => onOpen(item.taskId)}><span>{taskNumber(item.taskId, item.shortId)}</span>{item.text}</button>
+        {item.contextId && item.contextId !== item.taskId && <button className="ytasks-text-button" onClick={() => onOpen(item.contextId!)}>из {taskNumber(item.contextId, item.contextShortId)}</button>}
+        <time dateTime={item.createdAt} title={fullTime(item.createdAt)}>{time(item.createdAt)}</time>{item.readAt ? <small>Прочитано</small> : <button className="secondary-button" disabled={action.busy} onClick={() => void action.send<{ ok: true }>({ action: "ack", notificationId: item.id }).then(result => { if (result) setVersion(value => value + 1); })}>Отметить прочитанным</button>}</li>)}</ol>
       {inbox.data && !inbox.data.items.length ? <p>Нет уведомлений</p> : null}
       {inbox.data && inbox.data.total > inbox.data.limit ? <div className="ytasks-footer"><button disabled={!inboxOffset} onClick={() => setInboxOffset(Math.max(0, inboxOffset - 30))}>Новее</button><button disabled={inboxOffset + 30 >= inbox.data.total} onClick={() => setInboxOffset(inboxOffset + 30)}>Старее</button></div> : null}
     </> : <>
@@ -485,7 +523,7 @@ export function YTasksBoard({ dialog, consoles, onOpen, onConsole, groupByAssign
                 const task = draftReceipt && newerReceipt(draftReceipt, row) ? draftReceipt : row;
                 const mode = alerts.watches[task.id]?.mode ?? "off";
                 return <tr key={task.id} data-task-id={task.id} data-status={task.status} data-dispatch-at={task.dispatchAt}>
-                  <td><button className="ytasks-title-link" onClick={() => onOpen(task.id)}><span>#{task.id}</span>{task.quick && <QuickMark />}{task.title}</button></td>
+                  <td><button className="ytasks-title-link" onClick={() => onOpen(task.id)}><span>{taskNumber(task.id, task.shortId)}</span>{task.quick && <QuickMark />}{task.title}</button></td>
                   <td><ActorLink actor={task.reporter} onConsole={onConsole} /></td>
                   {!groupByAssignee ? <td><ActorLink actor={task.assignee} onConsole={onConsole} /></td> : null}
                   <td><Status task={task} /></td><td><BoardTime task={task} now={now} /></td>
@@ -515,11 +553,12 @@ function ActorLink({ actor, onConsole }: { actor: TaskActor; onConsole: (id: str
   return actor.consoleId ? <button type="button" className="ytasks-text-button" onClick={() => onConsole(actor.consoleId!)}>{actor.name}</button> : <span>{actor.name}</span>;
 }
 
-export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Store; taskId: number; onConsole: (id: string) => void; onBack?: () => void }) {
+export function YTasksCard({ dialog, taskId, onOpen, onConsole, onBack }: { dialog: Store; onOpen: (id: number) => void; taskId: number; onConsole: (id: string) => void; onBack?: () => void }) {
   const open = dialog.useState("open");
   const [version, setVersion] = useState(0); const [updated, setUpdated] = useState<TaskDetail>();
   const [mode, setMode] = useState(""); const [text, setText] = useState("");
   const [draft, setDraft] = useState("");
+  const [dependency, setDependency] = useState({ id: 0, shortId: 0 });
   const [edit, setEdit] = useState<TaskEdit>();
   const [returnAt, setReturnAt] = useState<"top" | "bottom">();
   const [comment, setComment] = useState("");
@@ -542,6 +581,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
   const blocks = reasons.filter(value => Object.hasOwn(blockNames, value));
   const selected = [...allowed, ...blocks].includes(mode) ? mode : "";
   const wait = task?.blockedBy;
+  const afterTask = task?.startCondition?.kind === "submitted" ? task.startCondition.taskId : null;
   const last = detail?.messages.at(-1);
   const pendingQuestion = wait?.reason === "Question" && last?.text === wait.text;
   useEffect(() => {
@@ -569,7 +609,10 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     } else if (name === "return") {
       if (!comment.trim()) return;
       fields.text = comment.trim();
-    } else if (name === "AnotherTask") fields.dependsOn = Number(text);
+    } else if (name === "AnotherTask") {
+      if (!dependency.id) return;
+      fields.dependsOn = dependency.id;
+    }
     else if (name === "Time") fields.until = new Date(text).toISOString();
     else if (textActions.has(name)) {
       if (!text.trim()) return;
@@ -602,7 +645,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
   }
   // A hidden portal would be marked inert when the board opens again.
   return <Dialog store={dialog} unmountOnHide className="dialog ytasks-dialog ytasks-card" data-dispatch-at={task?.dispatchAt} backdrop={<div className="backdrop ytasks-card-backdrop" />}>
-    <div className="ytasks-title"><DialogHeading className="dialog-title" tabIndex={-1}><span>#{taskId}</span>{task?.quick && <QuickMark />}{task?.title ?? "Задача"}</DialogHeading>{task ? <Status task={task} /> : null}<DialogDismiss className="icon-button" aria-label="Закрыть задачу">&times;</DialogDismiss></div>
+    <div className="ytasks-title"><DialogHeading className="dialog-title" tabIndex={-1}>{task && <span>{taskNumber(task.id, task.shortId)}</span>}{task?.quick && <QuickMark />}{task?.title ?? "Задача"}</DialogHeading>{task ? <Status task={task} /> : null}<DialogDismiss className="icon-button" aria-label="Закрыть задачу">&times;</DialogDismiss></div>
     {read.error ? <p role="alert" className="form-error">{read.error}</p> : !task ? <p role="status">Загрузка...</p> : null}
     {task && detail ? <>
       {task.deliveryFailure && <div className="ytasks-delivery-failure" role="status">
@@ -617,7 +660,10 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
         }} /> : null}
       </div> : null}
       {task.chatgpt ? <ChatLink chat={task.chatgpt} /> : null}
-      <dl className="ytasks-facts"><div><dt>Проект</dt><dd>{task.project || "—"}</dd></div><div><dt>Постановщик</dt><dd><ActorLink actor={task.reporter} onConsole={onConsole} /></dd></div><div><dt>Исполнитель</dt><dd><ActorLink actor={task.assignee} onConsole={onConsole} /></dd></div></dl>
+      <dl className="ytasks-facts"><div><dt>Проект</dt><dd>{task.project || "—"}</dd></div><div><dt>Постановщик</dt><dd><ActorLink actor={task.reporter} onConsole={onConsole} /></dd></div><div><dt>Исполнитель</dt><dd><ActorLink actor={task.assignee} onConsole={onConsole} /></dd></div>
+        {task.parentId && <div><dt>Родитель</dt><dd><button className="ytasks-text-button" onClick={() => onOpen(task.parentId!)}>{taskNumber(task.parentId, task.parentShortId)}</button></dd></div>}
+        {afterTask && <div><dt>После сдачи</dt><dd><button className="ytasks-text-button" onClick={() => onOpen(afterTask)}>{taskNumber(afterTask, task.startConditionShortId)}</button></dd></div>}
+      </dl>
       {task.phase || link ? <div className="ytasks-lite">{task.phase ? <span>{task.phase}</span> : null}{link ? <a href={link} target="_blank" rel="noopener noreferrer">Открыть в Symcode Lite</a> : null}</div> : null}
       <section className="ytasks-section">
         {edit ? <form className="ytasks-edit" onSubmit={event => { event.preventDefault(); void saveEdit(); }}>
@@ -653,7 +699,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
         {detail.messages.length ? <ol ref={messages} className="ytasks-messages" role="log">{detail.messages.map(message => <li key={message.id} data-own={message.author.id === "owner"} data-question={pendingQuestion && message === last}><div><strong>{message.author.name}</strong> <time dateTime={message.createdAt} title={fullTime(message.createdAt)}>{time(message.createdAt)}</time>{pendingQuestion && message === last ? <small>Ждёт ответа</small> : null}</div><p>{message.text}</p></li>)}</ol> : <p>Нет сообщений</p>}
         {wait ? <div className="ytasks-wait">
           {wait.reason === "Question" ? pendingQuestion ? null : <strong>Ждёт ответа: {wait.text}</strong>
-            : <strong>{wait.reason === "AnotherTask" ? "Ожидание задачи #" + wait.dependsOn : "Ожидание до " + fullTime(wait.until)}</strong>}
+            : <strong>{wait.reason === "AnotherTask" ? <button className="ytasks-text-button" onClick={() => onOpen(wait.dependsOn)}>Ожидание задачи {taskNumber(wait.dependsOn, task.dependsOnShortId)}</button> : "Ожидание до " + fullTime(wait.until)}</strong>}
           {reasons.includes("ClearWait") ? <button className="secondary-button" disabled={action.busy} onClick={() => void submit("ClearWait")}>Снять ожидание</button> : null}
         </div> : null}
         {chat ? <form className="ytasks-chat" onSubmit={event => { event.preventDefault(); void submit("message"); }}>
@@ -669,13 +715,13 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
       </details>
       {completionActions("bottom")}
       {!review && (allowed.length || blocks.length) ? <form className="ytasks-action" onSubmit={event => { event.preventDefault(); void submit(selected); }}>
-        <label>Действие<select value={selected} disabled={action.busy} onChange={event => { setMode(event.target.value); setText(""); action.clearError(); }}><option value="">Выбрать</option>{allowed.map(value => <option key={value} value={value}>{actionNames[value]}</option>)}{blocks.length ? <optgroup label="Ожидание">{blocks.map(value => <option key={value} value={value}>{blockNames[value]}</option>)}</optgroup> : null}</select></label>
-        {selected === "AnotherTask" ? <label>Номер задачи<input required min={1} type="number" value={text} onChange={event => setText(event.target.value)} /></label> : null}
+        <label>Действие<select value={selected} disabled={action.busy} onChange={event => { setMode(event.target.value); setText(""); setDependency({ id: 0, shortId: 0 }); action.clearError(); }}><option value="">Выбрать</option>{allowed.map(value => <option key={value} value={value}>{actionNames[value]}</option>)}{blocks.length ? <optgroup label="Ожидание">{blocks.map(value => <option key={value} value={value}>{blockNames[value]}</option>)}</optgroup> : null}</select></label>
+        {selected === "AnotherTask" ? <label>Номер задачи<TaskNumberInput taskId={dependency.id} shortId={dependency.shortId} change={(id, shortId) => setDependency({ id, shortId })} /></label> : null}
         {selected === "Time" ? <label>Местное время<input required type="datetime-local" value={text} onChange={event => setText(event.target.value)} /></label> : null}
         {selected === "progress" ? <div className="ytasks-progress-fields"><label>Сделано<input type="number" min={0} step={1} value={done} required={total !== ""} onChange={event => setDone(event.target.value)} /></label><label>Всего<input type="number" min={done === "" ? 1 : Math.max(1, Number(done))} step={1} value={total} required={done !== ""} onChange={event => setTotal(event.target.value)} /></label></div> : null}
         {textActions.has(selected) ? <textarea aria-label={selected === "Question" ? "Вопрос" : actionNames[selected]} placeholder={selected === "Question" ? "Ваш вопрос" : actionNames[selected]} required rows={2} value={text} onChange={event => setText(event.target.value)}
           onKeyDown={event => sendOnEnter(event, selected === "cancel" ? undefined : () => event.currentTarget.form?.requestSubmit())} /> : null}
-        {selected ? <button className="primary-button ytasks-accent" disabled={action.busy}>{actionNames[selected] || blockNames[selected]}</button> : null}
+        {selected ? <button className="primary-button ytasks-accent" disabled={action.busy || selected === "AnotherTask" && !dependency.id}>{actionNames[selected] || blockNames[selected]}</button> : null}
       </form> : null}
       {!edit && action.error ? <p role="alert" className="form-error">{action.error}</p> : null}
     </> : null}

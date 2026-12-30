@@ -1,7 +1,28 @@
 import { byAssignee, type BoardOrder } from "./ytasksBoard.js";
-import type { TaskActor, TaskBoard, TaskRow } from "../shared/ytasks.js";
+import type { TaskActor, TaskBoard, TaskCondition, TaskRow } from "../shared/ytasks.js";
 
-export type Condition = { kind: "time"; until: string } | { kind: "submitted"; taskId: number } | { kind: "free"; consoleId: string };
+export type Condition = TaskCondition & { shortId?: number | null };
+
+export function taskNumber(id: number, shortId?: number | null) {
+  return shortId == null ? "ID " + id : "№" + shortId;
+}
+
+export function matchesJob(task: Job, query?: string) {
+  if (!query) return true;
+  if (/^[#№]\d+$/.test(query)) return task.shortId === Number(query.slice(1));
+  if (/^id\s+\d+$/.test(query)) return task.id === Number(query.slice(2));
+  return [task.title, task.description, task.project, task.assignee.name, task.reporter.name,
+    ...(task.questions ?? []).map(q => q.text)].some(s => s?.toLowerCase().includes(query));
+}
+
+export function editorCondition(job?: TaskRow): Condition | null {
+  const value = job?.startCondition;
+  return value?.kind === "submitted" ? { ...value, shortId: job?.startConditionShortId } : value ?? null;
+}
+
+export function wireCondition(value: Condition | null): TaskCondition | null {
+  return value?.kind === "submitted" ? { kind: "submitted", taskId: value.taskId } : value;
+}
 export type Question = {
   id: number; text: string; author: TaskActor; recipient: TaskActor; blocking: boolean;
   answer: { text: string; author: TaskActor; createdAt: string } | null; allowedActions: string[];
@@ -9,7 +30,7 @@ export type Question = {
 export type Job = TaskRow & {
   titlePending?: boolean;
   origin?: "manual" | "voice" | "agent" | "system";
-  startCondition?: Condition | null; startPending?: boolean;
+  startPending?: boolean;
   questions?: Question[]; deliveryPhase?: "queued" | "sending" | "failed" | null;
   deliveryReason?: string | null; isFailure?: boolean;
 };
@@ -19,7 +40,7 @@ export const visibilityLabels = { issues: "Только сбои", all: "Все"
 
 export function conditionText(condition: Condition, actors: TaskActor[]) {
   switch (condition.kind) {
-    case "submitted": return "После сдачи №" + condition.taskId;
+    case "submitted": return "После сдачи " + taskNumber(condition.taskId, condition.shortId);
     case "free": return "Освободится: " + (actors.find(a => a.consoleId === condition.consoleId)?.name ?? condition.consoleId);
     case "time": return "С " + new Date(condition.until).toLocaleString("ru", { dateStyle: "short", timeStyle: "short" });
   }

@@ -2,10 +2,10 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Clock3, GitBranch, Mic, Pause, RotateCw, Send, X, Zap } from "lucide-react";
 import type { TaskActor, TaskDetail } from "../shared/ytasks.js";
 import { destinationError, type ChatDestination } from "../shared/chatgpt.js";
-import { ChatFields, invoke } from "./YTasks.js";
+import { ChatFields, invoke, TaskNumberInput } from "./YTasks.js";
 import { sendOnEnter } from "./ytasksSend.js";
 import { autoConfirmDelay, draftCountdown, newerReceipt } from "./ytasksBoard.js";
-import { conditionText, type Condition, type Job } from "./ytasksTwoModel.js";
+import { conditionText, editorCondition, taskNumber, wireCondition, type Condition, type Job } from "./ytasksTwoModel.js";
 
 type Fields = { description: string; startCondition: Condition | null };
 type Props = {
@@ -14,7 +14,7 @@ type Props = {
   refresh: () => void; onOpen: (id: number) => void; keep: () => void; clear: () => void;
 };
 function fields(job?: Job): Fields {
-  return { description: job?.description ?? "", startCondition: job?.startCondition ?? null };
+  return { description: job?.description ?? "", startCondition: editorCondition(job) };
 }
 
 export function Schedule({ value, actors, change }: { value: Condition | null; actors: TaskActor[]; change: (v: Condition | null) => void }) {
@@ -29,8 +29,8 @@ export function Schedule({ value, actors, change }: { value: Condition | null; a
       <option value="">Без условия</option><option value="time">Время</option>
       <option value="submitted">После сдачи</option><option value="free">Освобождение агента</option>
     </select>
-    {value?.kind === "submitted" && <input type="number" min="1" aria-label="Номер задачи" placeholder="№" value={value.taskId || ""}
-      onChange={e => change({ ...value, taskId: +e.target.value })} />}
+    {value?.kind === "submitted" && <TaskNumberInput taskId={value.taskId} shortId={value.shortId}
+      change={(taskId, shortId) => change({ kind: "submitted", taskId, shortId })} />}
     {value?.kind === "free" && <select aria-label="Свободный агент" value={value.consoleId} onChange={e => change({ ...value, consoleId: e.target.value })}>
       <option value="">Выберите агента</option>{actors.filter(a => a.consoleId).map(a => <option key={a.id} value={a.consoleId!}>{a.name}</option>)}
     </select>}
@@ -96,7 +96,7 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
   const [receipt, update] = useState<Job>();
   const task = receipt && (!job || newerReceipt(receipt, job)) ? receipt : job;
   const [edit, setEdit] = useState<Fields | undefined>(saved?.value);
-  const [schedule, configure] = useState(false);
+  const [schedule, configure] = useState(saved?.value.startCondition?.kind === "submitted" && !saved.value.startCondition.taskId);
   const [quick, setQuick] = useState(saved?.quick ?? false);
   const [chat, changeChat] = useState<ChatDestination>(saved?.chat ?? { mode: "new" });
   const [busy, setBusy] = useState(false);
@@ -153,8 +153,8 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
     const patch: Record<string, unknown> = {};
     const validText = next.description.length <= descriptionLimit && (!!next.description.trim() || !current.titlePending);
     if (validText && initial.description !== next.description) patch.description = next.description;
-    if (validCondition(next.startCondition) && JSON.stringify(initial.startCondition) !== JSON.stringify(next.startCondition))
-      patch.startCondition = next.startCondition;
+    if (validCondition(next.startCondition) && JSON.stringify(wireCondition(initial.startCondition)) !== JSON.stringify(wireCondition(next.startCondition)))
+      patch.startCondition = wireCondition(next.startCondition);
     if (current.autoConfirmAt || Object.keys(patch).length) {
       pending.current = write({ action: "edit", ...patch, pauseAutoConfirm: true });
       try { await pending.current; } finally { pending.current = null; }
@@ -200,7 +200,7 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
       if (!latest.current) {
         await write({ action: "create", description: value.description, assigneeId,
           autoConfirm: true, ...(quick && { quick }),
-          ...(condition && { startCondition: condition }), ...(assigneeId === "chatgpt" && { chatgpt: chat }) });
+          ...(condition && { startCondition: wireCondition(condition) }), ...(assigneeId === "chatgpt" && { chatgpt: chat }) });
         draft.current = undefined;
         setEdit(undefined);
         return;
@@ -228,7 +228,7 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
   const timerTitle = active ? "Сбросить таймер на 3 минуты" : paused ? "Возобновить таймер на 3 минуты" : "Запустить таймер на 3 минуты";
   return <article className="two-card two-draft" tabIndex={-1} data-draft={task?.id ?? "new"} data-review={review} data-timed={timed}>
     {paused && <span className="two-arrow two-paused" role="img" aria-label="Автоподтверждение на паузе" title="Автоподтверждение на паузе"><Pause fill="currentColor" /></span>}
-    {timed && <button type="button" className="two-arrow" aria-label={"Подтвердить задачу №" + task?.id}
+    {timed && task && <button type="button" className="two-arrow" aria-label={"Подтвердить задачу " + taskNumber(task.id, task.shortId)}
       title="Подтвердить сейчас" disabled={!canConfirm || busy || !valid} onClick={event => {
         event.currentTarget.closest("article")?.focus({ preventScroll: true });
         void submit("confirm");
@@ -251,7 +251,8 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
     {task && <div className="two-line two-meta">
       {voice && <Mic size={16} />}
       {task.quick && <Zap size={15} aria-label="Быстрое поручение" />}
-      <button className="two-id" onClick={() => onOpen(task.id)}>№{task.id}</button>
+      <button className="two-id" onClick={() => onOpen(task.id)}>{taskNumber(task.id, task.shortId)}</button>
+      {task.parentId && <button className="two-id" onClick={() => onOpen(task.parentId!)}>из {taskNumber(task.parentId, task.parentShortId)}</button>}
       {timed && <time className="two-deadline" title={new Date(deadline).toLocaleString("ru")}><Clock3 size={15} /> Отправка через {clock}</time>}
     </div>}
     {tooLong && <div className="two-error" role="alert">Описание превышает лимит {descriptionLimit} символов.</div>}

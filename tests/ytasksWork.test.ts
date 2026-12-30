@@ -348,6 +348,35 @@ it("wakes only explicitly provisioned temporary agents in AGENTS_TEMP", async ()
   expect(row.persistent).toBe(false);
 });
 
+it.each([false, true])("validates the exact short number and preserves the channel and delivery identity (Claude: %s)", async claude => {
+  const f = fixture(claude);
+  f.manager.start(id);
+  if (claude) f.register();
+  const offer = f.state.items[0];
+  const mcp = mcpSignal(offer.deliveryId);
+  const cli = taskSignal(offer.deliveryId);
+  Object.assign(offer, { taskId: 101, shortId: 7, signal: mcp.replace("YTasks.", "YTasks #8."), cliSignal: cli });
+  await f.step();
+  expect(f.enterCount()).toBe(0);
+  offer.signal = mcp.replace("YTasks.", "YTasks #7.");
+  if (claude) {
+    await f.step();
+    expect(f.enterCount()).toBe(0);
+  }
+  offer.cliSignal = cli.replace("YTasks.", "YTasks #7.");
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual(["\x1b[200~" + (claude ? offer.cliSignal : offer.signal) + "\x1b[201~", "\r"]);
+  expect(f.fetch.mock.calls.some(([, init]) => {
+    if (!init?.body) return false;
+    const receipt = JSON.parse(String(init.body));
+    return receipt.code === "sent" && receipt.taskId === 101 && receipt.channel === (claude ? "cli" : "mcp");
+  })).toBe(true);
+  Object.assign(offer, { shortId: undefined, signal: mcp, cliSignal: cli });
+  f.restart();
+  await f.step();
+  expect(f.enterCount()).toBe(1);
+});
+
 it("deduplicates both signal formats by delivery and wake IDs across restarts", async () => {
   const f = fixture();
   f.manager.start(id);

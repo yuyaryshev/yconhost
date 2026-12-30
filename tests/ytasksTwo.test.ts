@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { sendOnEnter } from "../src/client/ytasksSend.js";
+import { editorCondition, matchesJob, taskNumber, wireCondition } from "../src/client/ytasksTwoModel.js";
 import { conditionText, displayState, groupTasks, isEditableDraft, lanes, placeDispatched, stackLayout, visible, type Job, type Question } from "../src/client/ytasksTwoModel.js";
 
 it("sends only on the first Ctrl+Enter and keeps plain Enter for multiline editors", () => {
@@ -100,8 +101,22 @@ it("distinguishes waiting for an agent or a condition, a technical handoff, and 
   expect(displayState({ ...queued, deliveryPhase: "failed" })).toBe("failure");
   expect(displayState(task(2))).toBe("review");
   expect(displayState(task(2, { status: "done" }))).toBe("done");
-  expect(conditionText({ kind: "submitted", taskId: 5 }, [])).toContain("№5");
+  expect(conditionText({ kind: "submitted", taskId: 5 }, [])).toContain("ID 5");
   expect(conditionText({ kind: "free", consoleId: worker.consoleId }, [worker])).toContain(worker.name);
+});
+
+it("uses current numbers for exact lookup but canonical IDs for links and conditions", () => {
+  const archived = task(1, { shortId: null, title: "№1" });
+  const current = task(101, { shortId: 1, generation: 2 });
+  expect(taskNumber(1, null)).toBe("ID 1");
+  expect(taskNumber(101, 1)).toBe("№1");
+  for (const q of ["#1", "№1"]) {
+    expect([archived, current, task(102, { shortId: 10 })].filter(t => matchesJob(t, q))).toEqual([current]);
+  }
+  expect(matchesJob(archived, "id 1")).toBe(true);
+  const condition = editorCondition(task(104, { startCondition: { kind: "submitted", taskId: 101 }, startConditionShortId: 1 }));
+  expect(conditionText(condition!, [])).toBe("После сдачи №1");
+  expect(wireCondition(condition)).toEqual({ kind: "submitted", taskId: 101 });
 });
 
 it("moves the confirmed draft left as queued, not sending, during the dispatch countdown", () => {

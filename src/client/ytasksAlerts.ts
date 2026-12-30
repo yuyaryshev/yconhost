@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 
-export type TaskUpdate = { id: number; taskId: number; status: string; createdAt: string };
+export type TaskUpdate = { id: number; taskId: number; shortId?: number | null; status: string; createdAt: string };
 export type UpdatePage = { cursor: number; update?: TaskUpdate };
-type Watch = { mode: "once" | "repeat"; after: number; started?: number; next?: number };
+type Watch = { mode: "once" | "repeat"; after: number; started?: number; next?: number; shortId?: number | null };
 type Watches = Record<number, Watch>;
 
 const key = "yconsole.ytasks.alerts.v1";
@@ -28,6 +28,7 @@ export function consumeUpdate(watches: Watches, event: TaskUpdate) {
     watch.after = event.id;
     if (+id !== event.taskId || !event.status || inWork(event.status)) continue;
     watch.started = Date.parse(event.createdAt);
+    watch.shortId = event.shortId;
     watch.next = 0;
   }
 }
