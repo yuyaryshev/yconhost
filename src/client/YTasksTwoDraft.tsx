@@ -67,8 +67,8 @@ function descriptionText(block: Element): string {
 
 // A textarea cannot wrap its lines around a floating toolbar. Keep the browser's
 // selection and undo stack intact while the board polls and the timer ticks.
-function Description({ value, editable, focus, change }: {
-  value: string; editable: boolean; focus: boolean; change: (text: string) => void;
+function Description({ value, editable, focus, change, send }: {
+  value: string; editable: boolean; focus: boolean; change: (text: string) => void; send?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -82,6 +82,12 @@ function Description({ value, editable, focus, change }: {
   }, [focus]);
   return <div ref={ref} className="two-description" role="textbox" aria-multiline="true" aria-label="Описание"
     aria-readonly={!editable} contentEditable={editable ? "plaintext-only" : false}
+    onKeyDown={event => {
+      if (!send || event.key !== "Enter" || !event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) send();
+    }}
     onInput={e => change(descriptionText(e.currentTarget))} />;
 }
 
@@ -220,6 +226,9 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
     }
   }
   const canConfirm = allowed("confirm") && !task?.dispatchAt;
+  const sendNew = task ? undefined : () => {
+    if (valid && !busy) void submit("reset");
+  };
   const timerTitle = active ? "Сбросить таймер на 3 минуты" : paused ? "Возобновить таймер на 3 минуты" : "Запустить таймер на 3 минуты";
   return <article className="two-card two-draft" tabIndex={-1} data-draft={task?.id ?? "new"} data-review={review} data-timed={timed}>
     {paused && <span className="two-arrow two-paused" role="img" aria-label="Автоподтверждение на паузе" title="Автоподтверждение на паузе"><Pause fill="currentColor" /></span>}
@@ -238,10 +247,10 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
         {active && allowed("pauseAutoConfirm") && <button className="two-icon" disabled={busy} aria-label="Приостановить таймер" title="Приостановить таймер" onClick={() => submit("pause")}><Pause /></button>}
         {task && allowed("resetAutoConfirm") && <button className="two-icon" disabled={busy || !valid} aria-label={timerTitle} title={timerTitle} onClick={() => submit("reset")}><RotateCw /></button>}
         {allowed("cancel") && <button className="two-icon" title="Удалить черновик" aria-label="Удалить черновик" disabled={busy} onClick={() => submit("cancel")}><X /></button>}
-        {!task && <button className="two-icon two-send" disabled={busy || !valid} title={timerTitle} aria-label="Отправить задачу" onClick={() => submit("reset")}><Send /></button>}
+        {sendNew && <button className="two-icon two-send" disabled={busy || !valid} title={timerTitle + " (Ctrl+Enter)"} aria-label="Отправить задачу" aria-keyshortcuts="Control+Enter" onClick={sendNew}><Send /></button>}
       </div>
       {task?.title && !task.titlePending && <strong>{task.title}</strong>}
-      <Description value={value.description} editable={editable} focus={!!localKey && !localKey.endsWith(".0") && !saved} change={description => change({ description })} />
+      <Description value={value.description} editable={editable} focus={!!localKey && !localKey.endsWith(".0") && !saved} change={description => change({ description })} send={sendNew} />
     </div>
     {task && <div className="two-line two-meta">
       {voice && <Mic size={16} />}
