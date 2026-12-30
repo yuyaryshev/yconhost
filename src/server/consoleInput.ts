@@ -13,6 +13,7 @@ export interface ConsoleWriteResult {
 }
 
 export interface ComposerScreen {
+  folderAccess?: boolean;
   status?: string;
   sessionId?: string;
   ready: boolean;
@@ -31,6 +32,9 @@ export async function codexComposer(screen: TerminalScreen): Promise<ComposerScr
     await new Promise<void>(resolve => terminal.write(screen.output, resolve));
     const buffer = terminal.buffer.active;
     const lines = Array.from({ length: screen.rows }, (_, y) => buffer.getLine(buffer.baseY + y)?.translateToString(true) ?? "");
+    if (lines.find(line => line.trim())?.trim() === "Folder access" && lines.some(line => line.trim() === "› 1. Trust and continue")) {
+      return { ready: false, empty: false, draft: "", history: "", queue: "", folderAccess: true };
+    }
     let prompt = -1;
     for (let y = 0; y < lines.length; y++) if (/^\s*\u203a(?: |$)/u.test(lines[y])) prompt = y;
     // The configured status line can wrap at the session ID. Only inspect
@@ -104,6 +108,7 @@ interface TextOperation {
   automaticSessionId?: string;
   claudeIdle?: () => boolean;
   beforeConfirmation?: () => Promise<void>;
+  delivery?: { enterOnly: boolean; acknowledged(): void };
   waitForUserConfirmation: boolean;
   codex: boolean;
   runId?: string;
@@ -192,6 +197,18 @@ export async function writeConsoleText(options: TextOperation): Promise<ConsoleW
   let before: ComposerScreen;
   try {
     before = await composer(await options.read());
+    if (options.delivery?.enterOnly) {
+      const exact = (s: ComposerScreen) => options.automaticSessionId && !options.waitForUserConfirmation &&
+        matchesSession(s) && s.ready && s.status === "ready" && !s.queue && s.lines?.length === 1 &&
+        s.lines[0] === text && s.cursor?.row === 0 && s.cursor.column === text.length;
+      if (!exact(before)) return result("error", "none", "Not an exact pending signal");
+      await options.beforeConfirmation?.();
+      if (!exact(await composer(await options.read()))) return result("error", "none", "Pending signal changed");
+      submitKeySent = true;
+      await options.write("\r");
+      options.delivery.acknowledged();
+      return result("unconfirmed", "none", "Awaiting YTasks receipt");
+    }
     if (options.automaticSessionId && (!matchesSession(before) || composerOccupancy(before) !== "free")) return result("error", "none", "Expected an idle matching session. Nothing was written.");
     if (!before.ready) return result("error", "none", "The target composer is not ready or cannot be identified safely. Nothing was written.");
     if (!before.empty) return await withSavedDraft(options, before, send);
@@ -217,6 +234,10 @@ export async function writeConsoleText(options: TextOperation): Promise<ConsoleW
       if (!current.ready || current.draft !== pasted.draft || !matchesDraft(current.draft, text)) return result("unconfirmed", "none", "The composer changed before confirmation. No submit key was sent; inspect it manually.");
       submitKeySent = true;
       await options.write("\r");
+      if (options.delivery) {
+        options.delivery.acknowledged();
+        return result("unconfirmed", "none", "Awaiting YTasks receipt");
+      }
       const observed = await observe(options, screen => screen.ready && screen.empty && (compact(screen.queue).includes(compact(text)) || showsUserMessage(screen.history, text, claude)));
       if (!observed) return result("unconfirmed", "none", "One Enter was written, but TUI submission was not observed. No input was retried. Inspect the console/session before sending more input.");
       if (compact(observed.queue).includes(compact(text))) return result("queued", "tui_queue", "The TUI shows this input in its queue, not as an executed task or model response.");

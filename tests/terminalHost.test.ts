@@ -48,6 +48,21 @@ describe("Persistent terminal host", () => {
   });
   afterEach(async () => { manager?.dispose(); client?.disconnect(); await host?.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+  it("does not overwrite a ready event received before the start promise continuation", async () => {
+    const request = client.request.bind(client);
+    const spy = vi.spyOn(client, "request").mockImplementation(async (method, args) => {
+      const state = await request(method, args);
+      // Simulate an older starting reply buffered with the running broadcast.
+      return method === "start" ? { ...state, status: "starting", pid: undefined } : state;
+    });
+    try {
+      const row = manager.create({ project: "Tasks", name: "Race", command: "echo test" });
+      await manager.terminalScreen(row.id);
+      expect(row.status).toBe("running");
+      expect(row.pid).toBe(factory.sessions[0].pid);
+    } finally { spy.mockRestore(); }
+  });
+
   it("reattaches existing runs, preserves partial input and read marks, logs offline output once and never starts idle slots", async () => {
     const idle = manager.registerConsole({ project: "Tasks", name: "Idle", noRun: true });
     const running = manager.create({ project: "Tasks", name: "Live", command: "echo live" });

@@ -47,6 +47,8 @@
 .ytasks-status[data-status="blocked"], .ytasks-status[data-status="cancelled"] { color: var(--danger); }
 .ytasks-status[data-status="done"] { color: var(--success); }
 .ytasks-status[data-status="draft"] { color: var(--text); }
+.ytasks-delivery-failure { color: var(--danger); }
+.ytasks-delivery-failure svg { flex-shrink: 0; }
 
 .dialog.ytasks-dialog {
   border: 1px solid var(--border-strong);

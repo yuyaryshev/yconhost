@@ -98,6 +98,19 @@ export class ConsoleManager {
       (run.consoleId === consoleId || run.definition.command?.toLowerCase().includes(sessionId.toLowerCase()))));
   }
 
+  async refreshStartingRun(row: ConsoleRecord) {
+    const item = this.consoles.get(row.id);
+    const session = item?.session;
+    const runId = row.runId;
+    if (!item || !session || !runId || !this.terminalFactory.listRuns) return;
+    const runs = await this.terminalFactory.listRuns();
+    const run = runs.find(r => r.consoleId === row.id && r.runId === runId);
+    if (this.consoles.get(row.id) !== item || item.session !== session || row.runId !== runId ||
+        row.status !== "starting" || row.pid || !this.runtimeAvailable() || run?.status !== "running" || !run.pid || run.expired) return;
+    this.applyRuntimeState(item, run);
+    this.schedulePersist();
+  }
+
   private async restoreRuntime(): Promise<void> {
     if (!this.terminalFactory.listRuns || !this.terminalFactory.attach || this.disposed) return;
     await this.configureRuntime();
@@ -679,6 +692,7 @@ export class ConsoleManager {
     check: () => void;
     beforeFirstWrite?: () => void;
     beforeConfirmation?: () => Promise<void>;
+    delivery?: { enterOnly: boolean; acknowledged(): void };
   }): Promise<ConsoleWriteResult> {
     if (typeof data !== "string" || typeof waitForUserConfirmation !== "boolean") throw new Error("data must be a string and waitForUserConfirmation must be boolean");
     if (!automation) this.manualInput(id);
@@ -698,6 +712,7 @@ export class ConsoleManager {
       return await writeConsoleText({ data, waitForUserConfirmation, runId, automaticSessionId: automation?.sessionId,
         claudeIdle: automation?.claudeIdle,
         beforeConfirmation: automation?.beforeConfirmation,
+        delivery: automation?.delivery,
         codex: !item.record.runtimeAgent && hasCodexCommand(item.record),
         read: async () => { assertCurrent(); const screen = await this.terminalScreen(id); assertCurrent(); return screen; },
         write: async text => {

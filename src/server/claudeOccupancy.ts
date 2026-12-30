@@ -55,6 +55,7 @@ export async function claudeComposer(screen: TerminalScreen): Promise<ComposerSc
     }
     const draft = lines.join("\n").trim();
     const empty = !draft && buffer.cursorY === top + 1 && buffer.cursorX <= inputStart;
-    return { ready: true, empty, draft, status, queue: "", history: Array.from({ length: top }, (_, y) => text(y)).join("\n") };
+    return { ready: true, empty, draft, status, lines, cursor: { row: buffer.cursorY - top - 1, column: buffer.cursorX - inputStart },
+      queue: "", history: Array.from({ length: top }, (_, y) => text(y)).join("\n") };
   } finally { terminal.dispose(); }
 }

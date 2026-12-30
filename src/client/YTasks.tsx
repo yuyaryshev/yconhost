@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Ellipsis, RotateCw, Zap } from "lucide-react";
+import { Ellipsis, RotateCw, TriangleAlert, Zap } from "lucide-react";
 import { Combobox, ComboboxItem, ComboboxPopover, ComboboxProvider, Dialog, DialogDismiss, DialogHeading, Menu, MenuButton, MenuItem, MenuProvider, useDialogStore } from "@ariakit/react";
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
@@ -101,7 +101,22 @@ function QuickMark() {
   return <Zap className="ytasks-quick" size={15} fill="currentColor" role="img" aria-label="Быстрое поручение"><title>Быстрое поручение</title></Zap>;
 }
 
+const deliveryReasons: Record<string, string> = {
+  folder_access: "Нужно проверить доверие к папке",
+  starting_without_pid: "Не подтверждён процесс консоли",
+  foreign_draft: "В поле ввода есть другой текст",
+  signal_in_composer: "Сигнал остался в поле ввода",
+  read_timeout: "Агент пока не подтвердил чтение"
+};
+
 function Status({ task }: { task: TaskRow }) {
+  const failure = task.deliveryFailure;
+  if (failure) {
+    const reason = deliveryReasons[failure.code] ?? failure.code;
+    return <span className="ytasks-status ytasks-delivery-failure" title={task.statusLabel + " · " + reason + " · " + fullTime(failure.at)}>
+      <TriangleAlert size={16} aria-hidden="true" />Сбой доставки
+    </span>;
+  }
   return <span className="ytasks-status" data-status={task.status}><span aria-hidden="true">{task.dispatchAt ? statuses.queued : statuses[task.status] ?? "\u2022"}</span>{task.statusLabel}</span>;
 }
 
@@ -581,6 +596,9 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     <div className="ytasks-title"><DialogHeading className="dialog-title" tabIndex={-1}><span>#{taskId}</span>{task?.quick && <QuickMark />}{task?.title ?? "Задача"}</DialogHeading>{task ? <Status task={task} /> : null}<DialogDismiss className="icon-button" aria-label="Закрыть задачу">&times;</DialogDismiss></div>
     {read.error ? <p role="alert" className="form-error">{read.error}</p> : !task ? <p role="status">Загрузка...</p> : null}
     {task && detail ? <>
+      {task.deliveryFailure && <div className="ytasks-delivery-failure" role="status">
+        {task.statusLabel} · {deliveryReasons[task.deliveryFailure.code] ?? task.deliveryFailure.code} · {fullTime(task.deliveryFailure.at)}
+      </div>}
       {completionActions("top")}
       {task.status === "draft" ? <div className="ytasks-draft-bar">
         <DraftTime task={task} />

@@ -132,7 +132,9 @@ export class RuntimeClient implements TerminalFactory {
     if (!options.consoleId) throw new Error("Durable console ID is required");
     const session = this.attach({ consoleId: options.consoleId, runId: crypto.randomUUID(), definition: options.definition ?? {}, launch: "", status: "starting", startedAt: new Date().toISOString(), sequence: 0 }) as RemoteSession;
     session.ready = Promise.resolve(this.closing.get(options.consoleId)).then(() => this.request<RuntimeRun>("start", { consoleId: options.consoleId, runId: session.state.runId, shell, args, options })).then(state => {
-      if (session.state.status !== "exited") {
+      // A single socket read may contain the start reply followed by onReady.
+      // The event runs synchronously, before this promise continuation.
+      if (session.state.status === "starting") {
         session.state = { ...state, sequence: Math.max(state.sequence, session.state.sequence) };
         session.events.emit("state", session.state);
         if (state.pid) session.events.emit("ready", state.pid);

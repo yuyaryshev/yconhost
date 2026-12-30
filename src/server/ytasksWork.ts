@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readAgentJson, writeAgentJson } from "./agentFiles.js";
 import { codexComposer, composerOccupancy } from "./consoleInput.js";
-import { claudeOccupancy } from "./claudeOccupancy.js";
+import { claudeComposer, claudeOccupancy } from "./claudeOccupancy.js";
 import { claudeResume, ClaudeSessions } from "./claudeSession.js";
 import type { ConsoleManager } from "./consoleManager.js";
 import type { ExternalControl } from "./externalControl.js";
@@ -17,6 +17,7 @@ const service = "YTasks";
 type Work = {
   consoleId: string; sessionId: string; taskId: number; deliveryId: string; wakeId?: string;
   signal: string; cliSignal?: string; status: "queued" | "running" | "waiting" | "blocked";
+  deliveryFailure?: { code: string; at: string } | null;
 };
 type Lease = {
   consoleId: string; runId: string; sessionId: string; nativeId: string;
@@ -98,6 +99,8 @@ export class YTasksWork {
   private readonly file: string;
   private readonly leases: Map<string, Lease>;
   private readonly consumed: Set<string>;
+  private readonly verifying = new Map<string, () => void>();
+  private readonly verified = new Set<string>();
   private readonly detach: () => void;
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
@@ -106,7 +109,7 @@ export class YTasksWork {
   private lastSnapshot = 0;
 
   constructor(private manager: ConsoleManager, private control: ExternalControl, private config: YTasksProxyConfig,
-    private now = Date.now, private claude = new ClaudeSessions()) {
+    private now = Date.now, private claude = new ClaudeSessions(), private receiptDelay = 2500) {
     this.file = path.join(manager.getSettings().dataDir, "ytasks-work.json");
     const state = readAgentJson<Journal>(this.file, { leases: [], consumed: [] });
     this.leases = new Map(state.leases.map(lease => [lease.consoleId, lease]));
@@ -171,14 +174,68 @@ export class YTasksWork {
     return snapshot(await response.json(), this.now());
   }
 
-  private async idleSession(row: ConsoleRecord, nativeId: string) {
+  private async idleSession(row: ConsoleRecord, nativeId: string, item?: Work) {
     const terminal = await this.manager.terminalScreen(row.id, false);
     if (claudeResume(row.command)) {
       if (row.pid && await claudeOccupancy(terminal) === "free") return this.claude.idle(nativeId, row.pid, row.cwd);
       return;
     }
     const screen = await codexComposer(terminal);
+    if (screen.folderAccess && item && !item.deliveryFailure) await this.receipt(item, row, "folder_access");
     if (screen.sessionId === nativeId && composerOccupancy(screen) === "free") return true;
+  }
+
+  private async receipt(item: Work, row: ConsoleRecord, code?: string) {
+    if (this.stopped) return false;
+    const { taskId, deliveryId, wakeId } = item;
+    const channel = deliveryText(item, row) === taskSignal(deliveryId) ? "cli" : "mcp";
+    const response = await ytasksRequest(this.config, "/internal/yconsole/receipt",
+      { taskId, deliveryId, wakeId, channel, operation: code ? "fail" : "check", code });
+    if (!response.ok) throw Error("YTasks receipt HTTP " + response.status);
+    const result = await response.json();
+    if (result?.ok !== true || typeof result.current !== "boolean" || typeof result.confirmed !== "boolean" ||
+        (result.confirmed ? result.receipt?.channel !== channel : result.receipt !== null)) throw Error("Invalid YTasks receipt");
+    if (result.confirmed) this.verified.add(signalId(item)!);
+    if (code && result.current && !result.confirmed) console.warn("[ytasks] delivery failure", taskId, wakeId ?? deliveryId, row.id, code);
+    return result.current && !result.confirmed && !this.stopped;
+  }
+
+  private async diagnose(item: Work, row: ConsoleRecord, signal: string, fallback: string) {
+    let code = fallback;
+    try {
+      const screen = await this.manager.terminalScreen(row.id, false);
+      const input = await (claudeResume(row.command) ? claudeComposer : codexComposer)(screen);
+      if (input.folderAccess) code = "folder_access";
+      else if (!input.ready) code = "composer_unavailable";
+      else if (!input.empty) code = input.draft === signal ? "signal_in_composer" : "foreign_draft";
+    } catch { code = "screen_unavailable"; }
+    await this.receipt(item, row, code);
+  }
+
+  // Keep the intervention listener, not the keyboard lock, between checks.
+  // A restart loses permission to retry Enter; the durable journal still forbids another paste.
+  private watch(item: Work, row: ConsoleRecord, signal: string, retry: () => Promise<void>, detach: () => void) {
+    const key = signalId(item)!;
+    let timer: ReturnType<typeof setTimeout>;
+    const finish = () => { clearTimeout(timer); this.verifying.delete(key); detach(); };
+    const check = async (first: boolean) => {
+      try {
+        if (await this.receipt(item, row)) {
+          if (!first) await this.diagnose(item, row, signal, "read_timeout");
+          else {
+            await retry();
+            if (!this.stopped) { schedule(false); return; }
+          }
+        }
+      } catch { console.warn("[ytasks] receipt unavailable", item.taskId, key); }
+      finish();
+    };
+    const schedule = (first: boolean) => {
+      timer = setTimeout(() => void check(first), this.receiptDelay);
+      timer.unref();
+    };
+    this.verifying.set(key, finish);
+    schedule(true);
   }
 
   // Delivery belongs to an offer, not to the lifetime of the console. An
@@ -187,9 +244,22 @@ export class YTasksWork {
     const { id, runId, lastInputAt, pid, command } = row;
     const signal = deliveryText(item, row);
     const key = signalId(item);
-    if (!signal || !key || this.consumed.has(key) || !runId || !pid) return;
+    if (!signal || !key || !runId || this.verifying.has(key) || this.verified.has(key)) return;
     const nativeId = lease?.nativeId ?? workSession(row, item.sessionId);
     if (!nativeId) return;
+    if (this.consumed.has(key)) {
+      if (!item.deliveryFailure && await this.receipt(item, row)) await this.diagnose(item, row, signal, "consumed_without_read");
+      return;
+    }
+    if (!pid && row.status === "starting" && !claudeResume(command)) {
+      const input = await codexComposer(await this.manager.terminalScreen(id, false));
+      if (input.ready && input.sessionId === nativeId && input.status === "ready") {
+        await this.manager.refreshStartingRun(row);
+        if (!row.pid && row.runId === runId && !item.deliveryFailure) await this.receipt(item, row, "starting_without_pid");
+      } else if (input.folderAccess && !item.deliveryFailure) await this.receipt(item, row, "folder_access");
+      return;
+    }
+    if (!pid) return;
     let interrupted = false;
     let attempted = false;
     let observedAt = this.lastSnapshot;
@@ -207,12 +277,14 @@ export class YTasksWork {
       return true;
     };
     try {
-      const idle = await this.idleSession(row, nativeId);
+      const idle = await this.idleSession(row, nativeId, item);
       if (!idle || !current()) return;
       if (!await stillAssigned() || !current()) return;
       // writeText holds the existing per-console input lock and reads the
       // actual composer again. A refusal before the first write is retryable.
+      let acknowledged = false;
       const result = await this.manager.writeText(id, signal, false, {
+        delivery: { enterOnly: false, acknowledged: () => { acknowledged = true; } },
         sessionId: nativeId,
         claudeIdle: idle === true ? undefined : idle,
         check: () => {
@@ -230,9 +302,10 @@ export class YTasksWork {
         }
       });
       if (!attempted) return;
-      if (result.status !== "submitted" && result.status !== "queued") {
-        console.warn("[ytasks] signal not confirmed; no retry", id, item.taskId, result.status);
+      if (!acknowledged) {
+        console.warn("[ytasks] no acknowledged Enter", id, item.taskId, result.submitKeySent);
         if (lease) this.release(id);
+        await this.diagnose(item, row, signal, result.submitKeySent ? "enter_unconfirmed" : "paste_unconfirmed");
         return;
       }
       if (lease && this.leases.get(id) === lease) {
@@ -240,7 +313,26 @@ export class YTasksWork {
         lease.lastInputAt = row.lastInputAt;
         this.save();
       }
-    } finally { detach(); }
+      const inputAt = row.lastInputAt;
+      this.watch(item, row, signal, async () => {
+        const valid = () => current() && row.lastInputAt === inputAt && (idle === true || idle());
+        if (!valid()) return;
+        let sent = false;
+        await this.manager.writeText(id, signal, false, {
+          sessionId: nativeId, claudeIdle: idle === true ? undefined : idle,
+          delivery: { enterOnly: true, acknowledged: () => { sent = true; } },
+          check: () => { if (!valid()) throw Error("YTasks retry interrupted"); },
+          beforeConfirmation: async () => {
+            if (!await stillAssigned() || !await this.receipt(item, row) || this.now() - observedAt > 10_000)
+              throw Error("YTasks retry no longer current");
+          }
+        });
+        if (sent) {
+          console.info("[ytasks] retried Enter once", item.taskId, key);
+          if (lease && this.leases.get(id) === lease) { lease.lastInputAt = row.lastInputAt; this.save(); }
+        }
+      }, detach);
+    } finally { if (!this.verifying.has(key)) detach(); }
   }
 
   private async reconcile(lease: Lease, item?: Work) {
@@ -322,5 +414,10 @@ export class YTasksWork {
     this.timer = setInterval(() => void this.poll().catch(() => console.error("[ytasks] journal unavailable")), 5000);
     this.timer.unref();
   }
-  dispose() { this.stopped = true; clearInterval(this.timer); this.detach(); }
+  dispose() {
+    this.stopped = true;
+    clearInterval(this.timer);
+    for (const finish of this.verifying.values()) finish();
+    this.detach();
+  }
 }

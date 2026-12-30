@@ -25,14 +25,15 @@ const assignment = (status = "queued", wakeId?: string) => {
 let cleanup: () => void;
 afterEach(() => { vi.restoreAllMocks(); cleanup(); });
 
-function fixture(claude = false) {
+function fixture(claude = false, receiptDelay = 2500) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ytasks-work-"));
   const settings = { ...loadSettings(path.join(dataDir, "absent")), dataDir };
   settings.codexContexts.projectName = "codexes";
   const config = { url: "http://127.0.0.1:4349", tokenFile: path.join(dataDir, "fixture.token") };
   fs.writeFileSync(config.tokenFile, "test");
   const state = { time: Date.now(), items: [assignment()], status: "Ready", screenId: String(sessionId),
-    draft: "", offline: false, duringRead: undefined as (() => void) | undefined };
+    draft: "", offline: false, duringRead: undefined as (() => void) | undefined,
+    stuck: false, confirmed: false, current: true, receipts: [] as any[] };
   class Factory extends FakeTerminalFactory {
     override spawn(shell: string, args: string[], opts: { cols: number; rows: number }) {
       const terminal = super.spawn(shell, args, opts);
@@ -40,13 +41,14 @@ function fixture(claude = false) {
       let history = "";
       terminal.snapshot = async () => ({ cols: 180, rows: 20, output:
         "\x1bc\x1b[?2004h" + history + "\x1b[16;1H\u203a " + state.draft + "\x1b[18;1HGPT \u00b7 " +
-        state.screenId.slice(0, 20) + "\x1b[19;1H" + state.screenId.slice(20) + " \u00b7 " + state.status + "\x1b[16;3H" });
+        state.screenId.slice(0, 20) + "\x1b[19;1H" + state.screenId.slice(20) + " \u00b7 " + state.status + "\x1b[16;" + (state.draft.length + 3) + "H" });
       if (claude) terminal.snapshot = async () => ({ cols: 175, rows: 20, output:
         "\x1bc\x1b[?2004h" + history + "\x1b[16;1H" + "─".repeat(140) +
         "\r\n❯\u00a0" + state.draft + "\r\n" + "─".repeat(140) +
         "\r\n" + (state.status === "Ready" ? "Claude" : "esc to interrupt") + "\x1b[17;3H" });
       session.write = data => {
         session.writes.push(data);
+        if (data === "\r" && state.stuck) return;
         if (data === "\r") { history += (claude ? "❯ " : "\u203a ") + state.draft + "\r\n"; state.draft = ""; }
         else state.draft += data.replace(/\x1b\[(?:200|201)~/g, "");
       };
@@ -66,19 +68,95 @@ function fixture(claude = false) {
   const sessions = new ClaudeSessions(dir, probe);
   const clock = () => state.time;
   const control = new ExternalControl(manager, clock);
-  let worker = new YTasksWork(manager, control, config, clock, sessions);
-  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+  let worker = new YTasksWork(manager, control, config, clock, sessions, receiptDelay);
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    if (String(url).endsWith("/receipt")) {
+      const payload = JSON.parse(String(init?.body));
+      state.receipts.push(payload);
+      return Response.json({ ok: true, current: state.current, confirmed: state.confirmed,
+        receipt: state.confirmed ? { channel: payload.channel, callId: "read", at: new Date().toISOString() } : null });
+    }
     state.duringRead?.();
     if (state.offline) throw Error("offline");
     return Response.json({ observedAt: new Date(clock()).toISOString(), items: state.items });
   });
   cleanup = () => { worker.dispose(); control.dispose(); manager.dispose(); fs.rmSync(dataDir, { recursive: true, force: true }); };
   return { manager, factory, control, state, fetch, dataDir, register, probe,
-    restart() { worker.dispose(); worker = new YTasksWork(manager, control, config, clock, sessions); },
+    restart() { worker.dispose(); worker = new YTasksWork(manager, control, config, clock, sessions, receiptDelay); },
     async step(ms = 5000) { state.time += ms; await worker.poll(); },
     enterCount() { return factory.sessions[0].writes.filter(w => w === "\r").length; }
   };
 }
+
+it("retries only Enter once for an exact stuck technical prompt and reports a missing read", async () => {
+  const f = fixture(false, 40);
+  f.manager.start(id);
+  const offer = f.state.items[0];
+  offer.signal = mcpSignal(offer.deliveryId);
+  offer.status = "running";
+  offer.wakeId = randomUUID();
+  f.state.stuck = true;
+  await f.step();
+  await vi.waitFor(() => expect(f.state.receipts.at(-1)?.code).toBe("signal_in_composer"));
+  expect(f.state.receipts.at(-1)).toEqual({ taskId: 1, channel: "mcp", operation: "fail",
+    code: "signal_in_composer", deliveryId: offer.deliveryId, wakeId: offer.wakeId });
+  expect(f.factory.sessions[0].writes).toEqual(["\x1b[200~" + offer.signal + "\x1b[201~", "\r", "\r"]);
+  f.restart();
+  await f.step();
+  expect(f.enterCount()).toBe(2);
+});
+
+it.each(["receipt", "cleared", "changed", "manual", "busy", "other session", "withdrawn", "restarted", "aborted", "late read"])(
+  "does not retry Enter when %s", async mode => {
+    const f = fixture(false, 50);
+    f.manager.start(id);
+    f.state.stuck = mode !== "cleared";
+    await f.step();
+    const signal = f.state.draft;
+    if (mode === "receipt") f.state.confirmed = true;
+    if (mode === "changed") f.state.draft = signal.replace("Run node", "Run  node");
+    if (mode === "manual") { await f.manager.write(id, "."); f.state.draft = signal; }
+    if (mode === "busy") f.state.status = "Working";
+    if (mode === "other session") f.state.screenId = randomUUID();
+    if (mode === "withdrawn") f.state.items = [];
+    if (mode === "restarted") { f.restart(); await f.step(); }
+    if (mode === "aborted") f.state.current = false;
+    if (mode === "late read") f.state.duringRead = () => { f.state.confirmed = true; };
+    await vi.waitFor(() => expect(f.state.receipts.length).toBeGreaterThan(0));
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(f.enterCount()).toBe(1);
+    if (["receipt", "late read", "aborted"].includes(mode)) expect(f.state.receipts.some(r => r.operation === "fail")).toBe(false);
+    if (mode === "cleared") expect(f.state.receipts.at(-1)).toMatchObject({ channel: "cli", code: "read_timeout" });
+  }
+);
+
+it("reports a folder prompt without submitting it", async () => {
+  const f = fixture();
+  f.manager.start(id);
+  Object.assign(f.factory.sessions[0], { snapshot: async () => ({
+    cols: 120, rows: 20, output: "Folder access\r\nD:\\test\r\n› 1. Trust and continue"
+  }) });
+  await f.step();
+  expect(f.state.receipts[0]).toMatchObject({ operation: "fail", code: "folder_access" });
+  expect(f.factory.sessions[0].writes).toEqual([]);
+});
+
+it("recovers starting without PID from the same host run only, never from a screen", async () => {
+  const f = fixture();
+  const row = f.manager.start(id);
+  row.status = "starting"; row.pid = undefined;
+  const run = { consoleId: id, pid: 5678, status: "running", runId: randomUUID() };
+  Object.assign(f.factory, { listRuns: async () => [run] });
+  await f.step();
+  expect(row.pid).toBeUndefined();
+  expect(f.state.receipts[0]).toMatchObject({ code: "starting_without_pid" });
+  run.runId = row.runId!;
+  await f.step();
+  expect(row.pid).toBe(5678);
+  expect(f.enterCount()).toBe(0);
+  await f.step();
+  expect(f.enterCount()).toBe(1);
+});
 
 it.each([true, false])("delivers Claude CLI only once on a matching idle user run (cliSignal supplied: %s)", async explicit => {
   const f = fixture(true);

@@ -24,8 +24,18 @@ it.runIf(process.platform === "win32" && process.env.YCONHOST_TEST_REAL_CODEX ==
   const home = path.join(root, "profile"); fs.mkdirSync(home);
   const audit: any = { at: new Date().toISOString(), cases: [] };
   let offers: object[] = [];
+  const checks: any[] = [];
   let slow = false;
   const mock = http.createServer(async (req, res) => {
+    if (req.url === "/internal/yconsole/receipt") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const check = JSON.parse(body);
+      checks.push(check);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, current: true, confirmed: true, receipt: { callId: "fixture", at: new Date().toISOString(), channel: check.channel } }));
+      return;
+    }
     if (req.url === "/internal/yconsole/work") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ observedAt: new Date().toISOString(), items: offers }));
@@ -190,6 +200,8 @@ it.runIf(process.platform === "win32" && process.env.YCONHOST_TEST_REAL_CODEX ==
       await until(async () => (await current()).empty);
       await work.poll();
       await until(() => messages().includes(signal));
+      await until(() => checks.length > 0);
+      expect(checks[0]).toMatchObject({ operation: "check", taskId: 1, channel: "cli", deliveryId });
       work.dispose();
       work = new YTasksWork(manager, app.locals.control, config);
       await work.poll();
