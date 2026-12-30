@@ -145,7 +145,7 @@ it("recovers starting without PID from the same host run only, never from a scre
   const f = fixture();
   const row = f.manager.start(id);
   row.status = "starting"; row.pid = undefined;
-  const run = { consoleId: id, pid: 5678, status: "running", runId: randomUUID() };
+  const run = { consoleId: id, pid: 5678, status: "running", runId: String(randomUUID()) };
   Object.assign(f.factory, { listRuns: async () => [run] });
   await f.step();
   expect(row.pid).toBeUndefined();
