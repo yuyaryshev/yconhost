@@ -8,7 +8,7 @@ import {
 import { AcceptActionMenu, alertLabels, deliveryReasons, invoke, useAction, useBoardAlerts, useRead } from "./YTasks.js";
 import { acceptanceControl, boardStart, BoardOrder, duration } from "./ytasksBoard.js";
 import { inWork } from "./ytasksAlerts.js";
-import { composerRows, conditionText, displayState, groupTasks, isAgent, lanes, visibilityLabels,
+import { composerRows, conditionText, displayState, groupTasks, lanes, visibilityLabels,
   type Job, type Lane, type Page, type Visibility } from "./ytasksTwoModel.js";
 import { DraftEditor, Schedule, validCondition } from "./YTasksTwoDraft.js";
 import "./ytasksTwo.css";
@@ -59,7 +59,7 @@ function Left({ lane, ctx, toggleAsk }: { lane: Lane; ctx: Context; toggleAsk: (
     <div className="two-line two-meta">
       <button className="two-id" onClick={() => ctx.onOpen(job.id)}>№{job.id}</button>
       {job.quick && <Zap size={14} aria-label="Быстрое поручение" />}
-      <span className="two-actor">{isAgent(job) ? job.reporter.name + " → " : ""}{job.assignee.name}</span>
+      <span className="two-actor"><span>от:</span> {job.reporter.name}</span>
       <time title={new Date(since).toLocaleString("ru")}>с {boardStart(since, now)} · {duration(since, job.completedAt ? Date.parse(job.completedAt) : now)}</time>
       <span className="two-status">{label} <Icon size={16} /></span>
     </div>
@@ -172,6 +172,7 @@ function Category({ id, name, jobs, ctx, canCreate }: {
         const localKey = job ? undefined : prefix + (review ?? 0);
         return <div className="two-right" key={localKey ?? "draft:" + job!.id} style={position(row)}>
           <DraftEditor job={job} localKey={localKey} review={review} assigneeId={id}
+            reviewTitle={review ? jobs.find(task => task.id === review)?.title : undefined}
             actors={ctx.page.actors} now={ctx.now} refresh={ctx.refresh} onOpen={ctx.onOpen}
             keep={() => {
               ctx.rememberCategory(id, true);

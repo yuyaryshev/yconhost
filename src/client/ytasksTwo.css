@@ -72,6 +72,11 @@
 .two-pair { grid-column: 1/-1; pointer-events: none; }
 .two-pair > * { pointer-events: auto; }
 .two-right { grid-column: 2; display: grid; min-width: 0; }
+.ytasks-two .two-review-space {
+  display: block; width: 100%; min-height: 44px;
+  background: #000; border: 1px solid transparent; border-radius: 8px;
+}
+.ytasks-two .two-review-space:hover { border-color: var(--info); }
 .two-card {
   position: relative;
   padding: 10px 16px;
@@ -88,8 +93,9 @@
 .two-line { flex-wrap: wrap; }
 .two-meta, .two-muted, .two-error, .two-condition, .two-actions { font-size: 13px; }
 .two-meta, .two-muted { color: var(--text-muted); }
-.two-meta .two-id { font-weight: 650; color: var(--text); }
+.ytasks-two .two-id { font-size: 12px; font-weight: 400; color: var(--text-muted); }
 .two-actor { flex: 1 1 56px; }
+.two-actor span { color: color-mix(in srgb, var(--text-muted) 48%, transparent); }
 .two-meta time, .two-status { white-space: nowrap; }
 .two-status { font-weight: 650; color: var(--state, var(--text-muted)); }
 .two-card[data-state="running"] { --state: var(--info); }
@@ -106,7 +112,7 @@
 .two-card[data-state="sending"] .two-status svg { animation: two-spin 1.3s linear infinite; }
 @keyframes two-spin { to { transform: rotate(360deg); } }
 .two-card .two-title { flex: 1; text-align: left; font-size: 16px; font-weight: 650; }
-.two-title:hover, .two-result:hover, .ytasks-two .two-id:hover { color: var(--info); }
+.two-title:hover, .two-result:hover, .ytasks-two .two-id:hover, .two-draft .two-continuation:hover { color: var(--info); }
 .two-questions, .two-tools { gap: 2px; }
 .two-tools, .ytasks-two .two-push { margin-left: auto; }
 .two-tools { flex-wrap: wrap; justify-content: end; }
@@ -125,13 +131,24 @@
 .ytasks-two :is(.two-icon,.ytasks-more):not(:disabled):hover { border-color: var(--border-strong); background: var(--surface-bg-hover); }
 .two-icon[aria-pressed="true"], .two-bell:not([data-mode="off"]) { color: var(--warning); }
 @media (hover: hover) {
-  .two-job:not(:hover,:focus-within) .two-bell[data-mode="off"] { opacity: 0; }
+  .two-card:not(:hover,:has(:focus-visible),:has([aria-expanded="true"])):not(.two-draft:focus-within,.two-linked:focus-within)
+    :is(.two-icon,.ytasks-more) { opacity: 0; }
 }
-.two-draft { align-self: start; padding: 6px 12px 9px; gap: 4px; justify-content: flex-start; background: color-mix(in srgb,var(--tile) 76%,var(--surface)); }
+.two-draft { align-self: start; padding: 10px 12px; gap: 4px; justify-content: flex-start; background: color-mix(in srgb,var(--tile) 76%,var(--surface)); }
 .two-draft select { max-width: 100%; text-overflow: ellipsis; color: var(--text); }
 .two-draft[data-review] { align-self: stretch; }
-.two-draft[data-review] textarea { flex: 1; }
-.two-draft textarea { line-height: 1.4; }
+.two-draft-flow { max-height: 36vh; overflow: auto; }
+.two-draft-flow .two-tools { float: right; margin: 0 0 4px 8px; max-width: 68%; }
+.two-draft .two-continuation { display: inline; text-align: left; font-weight: 600; }
+.two-description {
+  min-height: 52px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px;
+  line-height: 1.4; cursor: text; outline: none;
+}
+.two-description[aria-readonly="true"] { cursor: auto; }
+.two-draft:has(.two-description:focus-visible) { border-color: var(--info); }
+.two-draft:is(:hover,:focus-within) .two-description:empty::before {
+  content: "Описание задачи"; color: var(--text-muted); pointer-events: none;
+}
 .ytasks-two textarea {
   resize: vertical; width: 100%; field-sizing: content; min-height: 26px;
   max-height: 36vh; font-size: 15px; color: var(--text);

@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Clock3, GitBranch, Mic, Pause, Pencil, RotateCw, Send, X, Zap } from "lucide-react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Clock3, GitBranch, Mic, Pause, RotateCw, Send, X, Zap } from "lucide-react";
 import type { TaskActor, TaskDetail } from "../shared/ytasks.js";
 import { destinationError, type ChatDestination } from "../shared/chatgpt.js";
 import { ChatFields, invoke } from "./YTasks.js";
@@ -9,6 +9,7 @@ import { conditionText, type Condition, type Job } from "./ytasksTwoModel.js";
 type Fields = { description: string; startCondition: Condition | null };
 type Props = {
   job?: Job; localKey?: string; review?: number; assigneeId: string; actors: TaskActor[]; now: number;
+  reviewTitle?: string;
   refresh: () => void; onOpen: (id: number) => void; keep: () => void; clear: () => void;
 };
 function fields(job?: Job): Fields {
@@ -45,9 +46,31 @@ export function validCondition(value: Condition | null) {
   return !!value.consoleId;
 }
 
-export function DraftEditor({ job, localKey, review, assigneeId, actors, now, refresh, onOpen, keep, clear }: Props) {
-  const [saved] = useState<{ value: Fields; chat: ChatDestination; quick: boolean } | null>(() =>
+const descriptionLimit = 16384;
+
+// A textarea cannot wrap its lines around a floating toolbar. Keep the browser's
+// selection and undo stack intact while the board polls and the timer ticks.
+function Description({ value, editable, focus, change }: {
+  value: string; editable: boolean; focus: boolean; change: (text: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const field = ref.current!;
+    if (field.innerText !== value) field.textContent = value;
+  }, [value]);
+  useLayoutEffect(() => { if (focus) ref.current?.focus({ preventScroll: true }); }, [focus]);
+  return <div ref={ref} className="two-description" role="textbox" aria-multiline="true" aria-label="Описание"
+    aria-readonly={!editable} contentEditable={editable ? "plaintext-only" : false}
+    onInput={e => change(e.currentTarget.innerText)} />;
+}
+
+export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, actors, now, refresh, onOpen, keep, clear }: Props) {
+  const [saved] = useState<{ value: Fields; chat: ChatDestination; quick: boolean; reviewTitle?: string } | null>(() =>
     localKey ? JSON.parse(sessionStorage.getItem(localKey) ?? "null") : null);
+  const [opened, open] = useState(false);
+  const lastTitle = useRef(saved?.reviewTitle);
+  if (reviewTitle) lastTitle.current = reviewTitle;
+  const sourceTitle = lastTitle.current;
   const [receipt, update] = useState<Job>();
   const task = receipt && (!job || newerReceipt(receipt, job)) ? receipt : job;
   const [edit, setEdit] = useState<Fields | undefined>(saved?.value);
@@ -66,8 +89,8 @@ export function DraftEditor({ job, localKey, review, assigneeId, actors, now, re
   const value = edit ?? fields(task);
   useEffect(() => {
     if (localKey && edit && !task && (edit.description.length || edit.startCondition))
-      sessionStorage.setItem(localKey, JSON.stringify({ value: edit, chat, quick }));
-  }, [localKey, edit, chat, quick, task]);
+      sessionStorage.setItem(localKey, JSON.stringify({ value: edit, chat, quick, reviewTitle: sourceTitle }));
+  }, [localKey, edit, chat, quick, task, sourceTitle]);
   const condition = value.startCondition;
   const allowed = (key: string) => !task || task.allowedActions.includes(key);
   const active = !!task?.autoConfirmAt && !task.dispatchAt;
@@ -75,7 +98,8 @@ export function DraftEditor({ job, localKey, review, assigneeId, actors, now, re
   const timed = Number.isFinite(deadline);
   const editable = allowed("edit") && !task?.dispatchAt && !busy;
   const chatError = assigneeId === "chatgpt" && !task ? destinationError(chat) : undefined;
-  const valid = (!!value.description.trim() || !!task?.title && !task.titlePending) && !!assigneeId && !chatError && validCondition(condition);
+  const tooLong = value.description.length > descriptionLimit;
+  const valid = !tooLong && (!!value.description.trim() || !!task?.title && !task.titlePending) && !!assigneeId && !chatError && validCondition(condition);
   const voice = task?.origin === "voice" && active;
   const clock = timed ? draftCountdown(deadline, now).padStart(5, "0") : "";
   const progress = Math.max(0, Math.min(100, (1 - (deadline - now) / autoConfirmDelay) * 100));
@@ -103,7 +127,7 @@ export function DraftEditor({ job, localKey, review, assigneeId, actors, now, re
     if (!current || !next) return;
     const initial = fields(current);
     const patch: Record<string, unknown> = {};
-    const validText = !!next.description.trim() || !current.titlePending;
+    const validText = next.description.length <= descriptionLimit && (!!next.description.trim() || !current.titlePending);
     if (validText && initial.description !== next.description) patch.description = next.description;
     if (validCondition(next.startCondition) && JSON.stringify(initial.startCondition) !== JSON.stringify(next.startCondition))
       patch.startCondition = next.startCondition;
@@ -133,6 +157,7 @@ export function DraftEditor({ job, localKey, review, assigneeId, actors, now, re
 
   function resetEditor() {
     clear();
+    open(false);
     update(undefined);
     latest.current = undefined;
     draft.current = undefined;
@@ -172,16 +197,16 @@ export function DraftEditor({ job, localKey, review, assigneeId, actors, now, re
     }
   }
   const canConfirm = allowed("confirm") && !task?.dispatchAt;
+  if (review && !opened && !edit && !task) {
+    return <button type="button" className="two-review-space" data-review={review}
+      aria-label={"Продолжить: " + sourceTitle} onClick={() => open(true)} />;
+  }
   return <article className="two-card two-draft" data-draft={task?.id ?? "new"} data-review={review} data-timed={timed}>
     {timed && <button type="button" className="two-arrow" aria-label={"Подтвердить задачу №" + task?.id}
       title="Подтвердить сейчас" disabled={!canConfirm || busy || !valid} onClick={() => submit("confirm")}>
       <span style={{ "--progress": (task?.dispatchAt ? 100 : progress) + "%" } as React.CSSProperties} />
     </button>}
-    <div className="two-line two-meta">
-      {voice ? <Mic size={16} /> : <Pencil size={16} />}
-      {task ? <button className="two-id" onClick={() => onOpen(task.id)}>{voice ? "Голосовая задача" : "Черновик"} №{task.id}</button>
-        : review ? <button className="two-id" onClick={() => onOpen(review)}>Приёмка №{review}</button> : <span>Новая задача</span>}
-      {timed && <span className="two-good"><Clock3 size={15} /> {task?.dispatchAt ? "Отправляется" : "Отправка через"} {clock}</span>}
+    <div className="two-draft-flow">
       <div className="two-tools">
         {!task && <button className="two-icon" title="Быстрое поручение" aria-label="Быстрое поручение" aria-pressed={quick} disabled={busy} onClick={() => setQuick(!quick)}><Zap /></button>}
         {editable && <button className="two-icon" title="Условие запуска" aria-label="Условие запуска" aria-pressed={schedule || !!condition} onClick={() => configure(!schedule)}><GitBranch /></button>}
@@ -190,10 +215,16 @@ export function DraftEditor({ job, localKey, review, assigneeId, actors, now, re
         {allowed("cancel") && <button className="two-icon" title="Удалить черновик" aria-label="Удалить черновик" disabled={busy} onClick={() => submit("cancel")}><X /></button>}
         {canConfirm && <button className="two-icon two-send" disabled={busy || !valid} title="Отправить" aria-label="Отправить задачу" onClick={() => submit("confirm")}><Send /></button>}
       </div>
+      {review && sourceTitle && <button className="two-continuation" onClick={() => onOpen(review)}>Новые задачи в продолжение к {sourceTitle}</button>}
+      {task?.title && !task.titlePending && <strong>{task.title}</strong>}
+      <Description value={value.description} editable={editable} focus={opened} change={description => change({ description })} />
     </div>
-    {task?.title && !task.titlePending && <strong>{task.title}</strong>}
-    <textarea aria-label="Описание" disabled={!editable} placeholder={review ? "Описание отдельного поручения" : "Описание задачи"} rows={2}
-      maxLength={16384} value={value.description} onChange={e => change({ description: e.target.value })} />
+    {task && <div className="two-line two-meta">
+      {voice && <Mic size={16} />}
+      <button className="two-id" onClick={() => onOpen(task.id)}>№{task.id}</button>
+      {timed && <span className="two-good"><Clock3 size={15} /> {task.dispatchAt ? "Отправляется" : "Отправка через"} {clock}</span>}
+    </div>}
+    {tooLong && <div className="two-error" role="alert">Описание превышает лимит {descriptionLimit} символов.</div>}
     {!task && assigneeId === "chatgpt" && <ChatFields value={chat} change={changeChat} />}
     {schedule && editable && <Schedule value={condition} actors={actors} change={startCondition => change({ startCondition })} />}
     {!schedule && condition && validCondition(condition) && <span className="two-condition">{conditionText(condition, actors)}</span>}
