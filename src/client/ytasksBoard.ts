@@ -105,13 +105,20 @@ export function acceptanceControl(task: TaskRow) {
 
 export const autoConfirmDelay = 180_000;
 
+// Scheduling a batch and extending its deadline do not advance the revision.
+export function newerReceipt(receipt: TaskRow, current: TaskRow) {
+  if (receipt.id !== current.id) return false;
+  if (receipt.revision !== current.revision) return receipt.revision > current.revision;
+  return !!receipt.dispatchAt && (!current.dispatchAt || Date.parse(receipt.dispatchAt) > Date.parse(current.dispatchAt));
+}
+
 export function draftCountdown(deadline: number, now: number) {
   const seconds = Math.ceil(Math.max(0, Math.min(autoConfirmDelay, deadline - now)) / 1000);
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
 
 export function draftControls(task: TaskRow) {
-  if (task.type !== "ordinary" || task.status !== "draft") return;
+  if (task.type !== "ordinary" || task.status !== "draft" || task.dispatchAt) return;
   const deadline = task.autoConfirmAt ? Date.parse(task.autoConfirmAt) : undefined;
   const confirm = task.allowedActions.includes("confirm");
   const reset = task.allowedActions.includes("resetAutoConfirm");

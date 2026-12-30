@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { acceptanceControl, acceptActionItems, autoConfirmDelay, BoardOrder, boardStart, byAssignee, canEditTask, draftControls, draftCountdown, duration, editChanges, nextMode, taskAssignees } from "../src/client/ytasksBoard.js";
+import { acceptanceControl, acceptActionItems, autoConfirmDelay, BoardOrder, boardStart, byAssignee, canEditTask, draftControls, draftCountdown, duration, editChanges, newerReceipt, nextMode, taskAssignees } from "../src/client/ytasksBoard.js";
 import type { TaskRow } from "../src/shared/ytasks.js";
 
 const row = (id: number, project: string, name: string, classLikeId?: string) => ({
@@ -42,6 +42,23 @@ it("keeps quick assignments in the ordinary draft flow without inventing an acce
   expect(draftControls({ ...task, autoConfirmAt: null })).toMatchObject({ pause: false, reset: true });
   expect(acceptanceControl({ ...task, status: "running", allowedActions: ["submit"] })).toBeUndefined();
   expect(acceptanceControl({ ...task, status: "done", allowedActions: [] })).toBeUndefined();
+});
+
+it("distinguishes pending dispatch from pause and follows a shared deadline without a revision bump", () => {
+  const paused = { ...row(1, "A", "agent"), revision: 2, status: "draft", autoConfirmAt: null, allowedActions: ["confirm", "resetAutoConfirm"] };
+  const pending = { ...paused, dispatchAt: "2026-12-30T09:30:03Z", allowedActions: ["cancel"] };
+  const extended = { ...pending, dispatchAt: "2026-12-30T09:30:05Z" };
+  expect(draftControls(paused)?.confirm).toBe(true);
+  expect(draftControls(pending)).toBeUndefined();
+  expect(draftControls({ ...pending, allowedActions: paused.allowedActions })).toBeUndefined();
+  expect(newerReceipt(pending, paused)).toBe(true);
+  expect(newerReceipt(paused, pending)).toBe(false);
+  expect(newerReceipt(extended, pending)).toBe(true);
+  expect(newerReceipt(pending, extended)).toBe(false);
+  expect(newerReceipt(extended, { ...paused, id: 2 })).toBe(false);
+  for (const status of ["queued", "cancelled"]) {
+    expect(newerReceipt(extended, { ...paused, revision: 3, status })).toBe(false);
+  }
 });
 
 it("only offers authorized draft commands and never pauses an already paused timer", () => {

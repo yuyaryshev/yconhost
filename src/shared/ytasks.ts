@@ -11,6 +11,7 @@ export type TaskRow = {
   createdAt: string; updatedAt: string; progress: TaskProgress | null; result: string | null;
   startedAt: string | null; completedAt: string | null; classLikeId?: string;
   autoConfirmAt?: string | null;
+  dispatchAt?: string | null;
   acceptAt?: string | null;
   acceptActions?: string[];
   phase: string | null; url: string | null; allowedActions: string[];

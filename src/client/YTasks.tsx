@@ -4,7 +4,7 @@ import { Combobox, ComboboxItem, ComboboxPopover, ComboboxProvider, Dialog, Dial
 import type { TaskActor, TaskBoard, TaskDetail, TaskEvent, TaskHistory, TaskInbox, TaskOccupancy, TaskRow } from "../shared/ytasks.js";
 import "./ytasks.css";
 import { inWork, repeatDuration, useTaskAlerts, type UpdatePage } from "./ytasksAlerts.js";
-import { acceptanceControl, acceptanceDelay, acceptActionItems, autoConfirmDelay, BoardOrder, boardStart, byAssignee, canEditTask, doneLabel, draftControls, draftCountdown, duration, editChanges, nextMode, taskAssignees, type ConsoleTarget, type DoneMode, type TaskEdit } from "./ytasksBoard.js";
+import { acceptanceControl, acceptanceDelay, acceptActionItems, autoConfirmDelay, BoardOrder, boardStart, byAssignee, canEditTask, doneLabel, draftControls, draftCountdown, duration, editChanges, newerReceipt, nextMode, taskAssignees, type ConsoleTarget, type DoneMode, type TaskEdit } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 
 type Store = ReturnType<typeof useDialogStore>;
@@ -40,7 +40,10 @@ async function invoke<T>(verb: "read" | WriteVerb, body: Payload, signal?: Abort
   return value as T;
 }
 
-function useRead<T>(body: Payload | null, version = 0, period = 1800, keepPrevious = false,
+const boardPeriod = (page: TaskBoard) => page.tasks.some(task => task.dispatchAt) ? 450 : 1800;
+const cardPeriod = (detail: TaskDetail) => detail.task.dispatchAt ? 450 : 1800;
+
+function useRead<T>(body: Payload | null, version = 0, period: number | ((value: T) => number) = 1800, keepPrevious = false,
   read?: (body: Payload, signal: AbortSignal) => Promise<T>) {
   const key = body ? JSON.stringify(body) : "";
   const [state, setState] = useState<{ key: string; data?: T; error?: string }>({ key: "" });
@@ -52,12 +55,14 @@ function useRead<T>(body: Payload | null, version = 0, period = 1800, keepPrevio
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
+      let delay = typeof period === "number" ? period : 1800;
       try {
         const data = await (read ? read(JSON.parse(key), controller.signal) : invoke<T>("read", JSON.parse(key), controller.signal));
+        if (typeof period === "function") delay = period(data);
         if (!controller.signal.aborted) setState({ key, data });
       } catch (error) {
         if (!controller.signal.aborted) setState(previous => ({ key, data: previous.key === key ? previous.data : undefined, error: (error as Error).message }));
-      } finally { if (!controller.signal.aborted) timer = setTimeout(() => void poll(), period); }
+      } finally { if (!controller.signal.aborted) timer = setTimeout(() => void poll(), delay); }
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
@@ -97,7 +102,7 @@ function QuickMark() {
 }
 
 function Status({ task }: { task: TaskRow }) {
-  return <span className="ytasks-status" data-status={task.status}><span aria-hidden="true">{statuses[task.status] ?? "\u2022"}</span>{task.statusLabel}</span>;
+  return <span className="ytasks-status" data-status={task.status}><span aria-hidden="true">{task.dispatchAt ? statuses.queued : statuses[task.status] ?? "\u2022"}</span>{task.statusLabel}</span>;
 }
 
 export function useConsoleOccupancy() {
@@ -123,7 +128,7 @@ export function YTasksRecent({ consoleId, occupancy = "unknown", onOpen }: { con
   const { data, error } = useRead<TaskBoard>({ view: "board", consoleId, limit: 3 }, 0, 2500);
   return <section className="ytasks-recent" aria-label="Последние задачи исполнителя">
     <div className="ytasks-occupancy" role="status" data-occupancy={occupancy}><i aria-hidden="true" />{occupancyLabels[occupancy]}</div>
-    {data?.tasks.slice(0, 3).map(task => <button key={task.id} type="button" className="ytasks-recent-row" data-status={task.status} onClick={() => onOpen(task.id)}><Status task={task} /><span title={task.title}>{task.quick && <QuickMark />}{task.title}</span></button>)}
+    {data?.tasks.slice(0, 3).map(task => <button key={task.id} type="button" className="ytasks-recent-row" data-status={task.status} data-dispatch-at={task.dispatchAt} onClick={() => onOpen(task.id)}><Status task={task} /><span title={task.title}>{task.quick && <QuickMark />}{task.title}</span></button>)}
     {error ? <small role="status">Нет связи с YTasks</small> : data && !data.tasks.length ? <small>Нет задач</small> : null}
   </section>;
 }
@@ -251,6 +256,9 @@ function DraftTime({ task }: { task: TaskRow }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [deadline]);
+  if (task.dispatchAt) return <time className="ytasks-draft-time" dateTime={task.dispatchAt}>
+    Отправка в <strong>{new Date(task.dispatchAt).toLocaleTimeString("ru")}</strong>
+  </time>;
   if (!deadline) return <span className="ytasks-draft-time" title="Правки и сообщения не снимают паузу">Автоподтверждение на паузе</span>;
   return <span className="ytasks-draft-time" title={"Автоподтверждение в " + new Date(deadline).toLocaleTimeString("ru")}>
     Автоподтверждение через <strong>{draftCountdown(deadline, now)}</strong>
@@ -277,7 +285,12 @@ function DraftActions({ task, action, refresh }: {
       <RotateCw size={17} aria-hidden="true" />
     </button> : null}
     {controls.confirm ? <button type="button" className="secondary-button ytasks-quick-accept ytasks-confirm" disabled={action.busy}
-      title="Подтвердить сейчас" onClick={() => void send("confirm")}>
+      title="Подтвердить сейчас" onClick={event => {
+        // The confirm button disappears; keep keyboard navigation in this row or card.
+        const region = event.currentTarget.closest("tr, .ytasks-card");
+        region?.querySelector<HTMLElement>(".ytasks-title-link, .dialog-title")?.focus({ preventScroll: true });
+        void send("confirm");
+      }}>
       {controls.deadline ? <TimedFill key={controls.deadline} period={autoConfirmDelay} remaining={controls.deadline - Date.now()} /> : null}
       Подтвердить
     </button> : null}
@@ -356,8 +369,9 @@ export function YTasksBoard({ dialog, consoles, onOpen, onConsole, groupByAssign
   const { data, error } = useRead<TaskBoard>(open && !showInbox ? {
     view: "board", doneMode, offset, limit: 50, ...(debounced ? { q: debounced } : {}), ...(project ? { project } : {}),
     ...(status ? { status } : {}), ...(assigneeId ? { assigneeId } : {}), ...(quickFilter ? { quick: quickFilter === "quick" } : {})
-  } : null, version, 1800, true, readBoard);
+  } : null, version, boardPeriod, true, readBoard);
   const draftAction = useAction();
+  const [draftReceipt, setDraftReceipt] = useState<TaskRow>();
   const now = Date.now();
   useEffect(() => {
     if (data && data.offset === offset && offset > 0 && offset >= data.total) setOffset(Math.max(0, offset - data.limit));
@@ -444,16 +458,20 @@ export function YTasksBoard({ dialog, consoles, onOpen, onConsole, groupByAssign
               {groupByAssignee ? <tr className="ytasks-assignee"><th colSpan={columnCount}>
                 <ActorLink actor={group[0].assignee} onConsole={onConsole} /> <small>({group.length})</small>
               </th></tr> : null}
-              {group.map(task => {
+              {group.map(row => {
+                const task = draftReceipt && newerReceipt(draftReceipt, row) ? draftReceipt : row;
                 const mode = alerts.watches[task.id]?.mode ?? "off";
-                return <tr key={task.id} data-task-id={task.id} data-status={task.status}>
+                return <tr key={task.id} data-task-id={task.id} data-status={task.status} data-dispatch-at={task.dispatchAt}>
                   <td><button className="ytasks-title-link" onClick={() => onOpen(task.id)}><span>#{task.id}</span>{task.quick && <QuickMark />}{task.title}</button></td>
                   <td><ActorLink actor={task.reporter} onConsole={onConsole} /></td>
                   {!groupByAssignee ? <td><ActorLink actor={task.assignee} onConsole={onConsole} /></td> : null}
                   <td><Status task={task} /></td><td><BoardTime task={task} now={now} /></td>
                   <td><div className="ytasks-row-actions">
                     {!error && (acceptanceControl(task) || acceptActionItems(task).length > 0) ? <BoardAcceptance task={task} refresh={() => setVersion(v => v + 1)} /> : null}
-                    {!error && task.status === "draft" ? <DraftActions task={task} action={draftAction} refresh={() => setVersion(v => v + 1)} /> : null}
+                    {!error && task.status === "draft" ? <DraftActions task={task} action={draftAction} refresh={result => {
+                      if (result) setDraftReceipt(result.task);
+                      setVersion(v => v + 1);
+                    }} /> : null}
                     {inWork(task.status) && Number.isSafeInteger(data.cursor) ?
                       <button className="secondary-button ytasks-alert" data-mode={mode} title={alertLabels[mode][1]}
                         onClick={() => alerts.cycle(task.id, data.cursor)}>{alertLabels[mode][0]}</button> : null}
@@ -485,9 +503,9 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
   const messages = useRef<HTMLOListElement>(null);
   const [done, setDone] = useState(""); const [total, setTotal] = useState("");
   const [history, setHistory] = useState(false); const [historyOffset, setHistoryOffset] = useState(0);
-  const read = useRead<TaskDetail>(open ? { view: "task", taskId } : null, version);
+  const read = useRead<TaskDetail>(open ? { view: "task", taskId } : null, version, cardPeriod);
   const events = useRead<TaskHistory>(open && history ? { view: "history", taskId, limit: 30, offset: historyOffset } : null, version);
-  const detail = updated && (!read.data || updated.task.revision > read.data.task.revision) ? updated : read.data;
+  const detail = updated && (!read.data || newerReceipt(updated.task, read.data.task)) ? updated : read.data;
   const action = useAction();
   const task = detail?.task;
   const enabled = task?.type === "ordinary" && !read.error;
@@ -559,8 +577,8 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     </div>;
   }
   // A hidden portal would be marked inert when the board opens again.
-  return <Dialog store={dialog} unmountOnHide className="dialog ytasks-dialog ytasks-card" backdrop={<div className="backdrop ytasks-card-backdrop" />}>
-    <div className="ytasks-title"><DialogHeading className="dialog-title"><span>#{taskId}</span>{task?.quick && <QuickMark />}{task?.title ?? "Задача"}</DialogHeading>{task ? <Status task={task} /> : null}<DialogDismiss className="icon-button" aria-label="Закрыть задачу">&times;</DialogDismiss></div>
+  return <Dialog store={dialog} unmountOnHide className="dialog ytasks-dialog ytasks-card" data-dispatch-at={task?.dispatchAt} backdrop={<div className="backdrop ytasks-card-backdrop" />}>
+    <div className="ytasks-title"><DialogHeading className="dialog-title" tabIndex={-1}><span>#{taskId}</span>{task?.quick && <QuickMark />}{task?.title ?? "Задача"}</DialogHeading>{task ? <Status task={task} /> : null}<DialogDismiss className="icon-button" aria-label="Закрыть задачу">&times;</DialogDismiss></div>
     {read.error ? <p role="alert" className="form-error">{read.error}</p> : !task ? <p role="status">Загрузка...</p> : null}
     {task && detail ? <>
       {completionActions("top")}

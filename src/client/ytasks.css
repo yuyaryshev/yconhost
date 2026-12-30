@@ -156,6 +156,21 @@
 }
 @keyframes ytasks-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .ytasks-table tr[data-status="running"] { background: color-mix(in srgb, var(--success) 10%, transparent); }
+.ytasks-table tr[data-dispatch-at], .ytasks-recent-row[data-dispatch-at], .ytasks-card[data-dispatch-at] {
+  --dispatch-base: transparent;
+  background-color: color-mix(in srgb, var(--warning) 12%, var(--dispatch-base));
+}
+.dialog.ytasks-card[data-dispatch-at] { --dispatch-base: var(--panel-bg-strong); border-color: var(--warning); }
+[data-dispatch-at] .ytasks-status { color: var(--warning); }
+@media (prefers-reduced-motion: no-preference) {
+  .ytasks-table tr[data-dispatch-at], .ytasks-recent-row[data-dispatch-at], .ytasks-card[data-dispatch-at] {
+    animation: ytasks-dispatch 1.2s ease-in-out infinite;
+  }
+}
+@keyframes ytasks-dispatch {
+  0%, 100% { background-color: color-mix(in srgb, var(--warning) 6%, var(--dispatch-base)); }
+  50% { background-color: color-mix(in srgb, var(--warning) 20%, var(--dispatch-base)); }
+}
 .ytasks-group th { background: var(--surface-bg-active); }
 .ytasks-group button, .ytasks-title-link, .ytasks-text-button { margin: 0; padding: 0; border: none; color: inherit; background: transparent; text-align: left; overflow-wrap: anywhere; }
 .ytasks-group button { width: 100%; font-weight: 650; }
