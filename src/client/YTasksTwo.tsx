@@ -18,7 +18,7 @@ type BoardProps = {
 };
 type Context = Pick<BoardProps, "onOpen" | "alerts"> & {
   page: Page; now: number; refresh: () => void;
-  keep: (id: string) => void;
+  rememberCategory: (id: string, active: boolean) => void;
 };
 
 const states: Record<string, [string, typeof Check]> = {
@@ -98,7 +98,7 @@ function Left({ lane, ctx, toggleAsk }: { lane: Lane; ctx: Context; toggleAsk: (
   </article>;
 }
 
-function Correspondence({ lane, finish }: { lane: Lane; finish: () => void }) {
+function Correspondence({ lane, finish, onOpen }: { lane: Lane; finish: () => void; onOpen: (id: number) => void }) {
   const { job, question } = lane;
   const key = "ytasks2.reply." + job.id + "." + (question?.id ?? "ask");
   const [text, setText] = useState(() => sessionStorage.getItem(key) ?? "");
@@ -114,7 +114,7 @@ function Correspondence({ lane, finish }: { lane: Lane; finish: () => void }) {
   }
   return <section className="two-card two-linked" data-for={job.id} data-question={question?.id}>
     <span className="two-bridge" aria-hidden="true" />
-    <div className="two-line"><MessageCircleQuestion size={17} /><b>{incoming ? "Ответ" : "Вопрос"} · {who.name} · №{job.id}</b>
+    <div className="two-line"><MessageCircleQuestion size={17} /><b>{incoming ? "Ответ" : "Вопрос"} · {who.name} · <button className="two-id" onClick={() => onOpen(job.id)}>№{job.id}</button></b>
       {!question && <button className="two-icon two-push" title="Закрыть вопрос" aria-label="Закрыть вопрос" onClick={() => { sessionStorage.removeItem(key); finish(); }}><X /></button>}</div>
     {editable ? <>
       <textarea autoFocus={!question} value={text} disabled={action.busy} aria-label={incoming ? "Ответ" : "Вопрос"} maxLength={16384}
@@ -165,7 +165,7 @@ function Category({ id, name, jobs, ctx, canCreate }: {
         const link = question?.blocking ? "blocking" : question || ask ? "question" : undefined;
         return <div className="two-pair" data-link={link} key={job.id + ":" + (question?.id ?? "main")} style={position(i)}>
           <Left lane={lane} ctx={ctx} toggleAsk={() => toggle(job.id, !asking.has(job.id))} />
-          {link && <Correspondence lane={lane} finish={() => { if (ask) toggle(job.id, false); ctx.refresh(); }} />}
+          {link && <Correspondence lane={lane} onOpen={ctx.onOpen} finish={() => { if (ask) toggle(job.id, false); ctx.refresh(); }} />}
         </div>;
       })}
       {editors.map(({ row, job, review }) => {
@@ -174,11 +174,12 @@ function Category({ id, name, jobs, ctx, canCreate }: {
           <DraftEditor job={job} localKey={localKey} review={review} assigneeId={id}
             actors={ctx.page.actors} now={ctx.now} refresh={ctx.refresh} onOpen={ctx.onOpen}
             keep={() => {
-              ctx.keep(id);
+              ctx.rememberCategory(id, true);
               if (review) remember(prev => prev.has(review) ? prev : new Set(prev).add(review));
             }}
             clear={() => {
               if (localKey) sessionStorage.removeItem(localKey);
+              if (!Object.keys(sessionStorage).some(key => key.startsWith(prefix))) ctx.rememberCategory(id, false);
               if (review) remember(prev => { const next = new Set(prev); next.delete(review); return next; });
             }} />
         </div>;
@@ -231,7 +232,12 @@ export function YTasksTwo({ dialog, alerts, onOpen }: BoardProps) {
     if (choices.has(key) && !groups.ordinary.has(key) && !query) groups.ordinary.set(key, []);
   }
   const ctx = data && { page: data, alerts, onOpen, now, refresh: () => bump(v => v + 1),
-    keep: (id: string) => keep(prev => prev.has(id) ? prev : new Set(prev).add(id)) };
+    rememberCategory: (id: string, active: boolean) => keep(prev => {
+      if (prev.has(id) === active) return prev;
+      const next = new Set(prev);
+      if (active) next.add(id); else next.delete(id);
+      return next;
+    }) };
   return <Dialog store={dialog} className="ytasks-two" backdrop={<div className="backdrop two-backdrop" />}>
     <header className="two-head">
       <DialogHeading render={<h2 />}><span>Y</span> YTasks 2</DialogHeading>

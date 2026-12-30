@@ -106,7 +106,7 @@
 .two-card[data-state="sending"] .two-status svg { animation: two-spin 1.3s linear infinite; }
 @keyframes two-spin { to { transform: rotate(360deg); } }
 .two-card .two-title { flex: 1; text-align: left; font-size: 16px; font-weight: 650; }
-.two-title:hover, .two-result:hover, .two-id:hover { color: var(--info); }
+.two-title:hover, .two-result:hover, .ytasks-two .two-id:hover { color: var(--info); }
 .two-questions, .two-tools { gap: 2px; }
 .two-tools, .ytasks-two .two-push { margin-left: auto; }
 .two-tools { flex-wrap: wrap; justify-content: end; }

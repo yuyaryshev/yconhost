@@ -65,7 +65,8 @@ export function DraftEditor({ job, localKey, review, assigneeId, actors, now, re
   if (!draft.current && !pending.current && !sending.current) latest.current = task;
   const value = edit ?? fields(task);
   useEffect(() => {
-    if (localKey && edit && !task) sessionStorage.setItem(localKey, JSON.stringify({ value: edit, chat, quick }));
+    if (localKey && edit && !task && (edit.description.length || edit.startCondition))
+      sessionStorage.setItem(localKey, JSON.stringify({ value: edit, chat, quick }));
   }, [localKey, edit, chat, quick, task]);
   const condition = value.startCondition;
   const allowed = (key: string) => !task || task.allowedActions.includes(key);
@@ -120,7 +121,10 @@ export function DraftEditor({ job, localKey, review, assigneeId, actors, now, re
     const next = { ...value, ...patch };
     draft.current = next;
     setEdit(next);
-    if (!task) { keep(); return; }
+    if (!task) {
+      if (next.description.length || next.startCondition) keep(); else clear();
+      return;
+    }
     clearTimeout(timer.current);
     if (active && !pending.current) void flush().catch(failed);
     else timer.current = setTimeout(() => void flush().catch(failed), 350);
@@ -176,7 +180,7 @@ export function DraftEditor({ job, localKey, review, assigneeId, actors, now, re
     <div className="two-line two-meta">
       {voice ? <Mic size={16} /> : <Pencil size={16} />}
       {task ? <button className="two-id" onClick={() => onOpen(task.id)}>{voice ? "Голосовая задача" : "Черновик"} №{task.id}</button>
-        : review ? <span>Приёмка №{review}</span> : <span>Новая задача</span>}
+        : review ? <button className="two-id" onClick={() => onOpen(review)}>Приёмка №{review}</button> : <span>Новая задача</span>}
       {timed && <span className="two-good"><Clock3 size={15} /> {task?.dispatchAt ? "Отправляется" : "Отправка через"} {clock}</span>}
       <div className="two-tools">
         {!task && <button className="two-icon" title="Быстрое поручение" aria-label="Быстрое поручение" aria-pressed={quick} disabled={busy} onClick={() => setQuick(!quick)}><Zap /></button>}
