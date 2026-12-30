@@ -3,8 +3,9 @@ import type { Express } from "express";
 import { ChatBrowser } from "./chatgptBrowser.js";
 import { AgentCreationError, type agentCreator } from "./ytasksAgents.js";
 import type { runProvider } from "./agentProviders.js";
+import { resultAction, ResultError, type launchResult } from "./ytasksResults.js";
 
-export type YTasksProxyConfig = { url: string; tokenFile: string; browser?: ChatBrowser; agentProvider?: typeof runProvider };
+export type YTasksProxyConfig = { url: string; tokenFile: string; browser?: ChatBrowser; agentProvider?: typeof runProvider; launchResult?: typeof launchResult };
 
 export function ytasksRequest(config: YTasksProxyConfig, path: string, body?: unknown, signal?: AbortSignal) {
   const url = new URL(config.url);
@@ -43,7 +44,7 @@ export function installYTasksProxy(app: Express, config = configuredProxy(), cre
     } catch { res.status(503).json({ error: "ChatGPT browser unavailable" }); }
   });
   app.get("/api/ytasks/status", (_req, res) => res.json({ enabled: Boolean(config) }));
-  for (const operation of ["read", "act", "blocked-by", "confirm", "pause-auto-confirm"] as const) {
+  for (const operation of ["read", "act", "blocked-by", "confirm", "pause-auto-confirm", "result-actions"] as const) {
     app.post(`/api/ytasks/${operation}`, async (req, res) => {
       const fail = (status: number, code: string, message: string) => res.status(status).json({ error: { code, message } });
       const origin = `${req.protocol}://${req.get("host")}`;
@@ -56,11 +57,21 @@ export function installYTasksProxy(app: Express, config = configuredProxy(), cre
       const cancel = () => poll?.abort();
       if (poll) res.once("close", cancel);
       try {
+        if (operation === "result-actions") {
+          res.set("Cache-Control", "no-store");
+          if (!["localhost", "127.0.0.1", "[::1]"].includes(req.hostname)
+            || !["::1", "127.0.0.1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "")) {
+            fail(403, "local_only", "Открытие доступно только на локальном компьютере"); return;
+          }
+          res.json(await resultAction(req.body, (path, body) => ytasksRequest(config, path, body), config.launchResult));
+          return;
+        }
         const response = await ytasksRequest(config, `/api/ytasks/${operation}`, req.body ?? {}, poll?.signal);
         const result = await response.json();
         if (!res.destroyed) res.status(response.status).json(result);
-      } catch {
-        if (!res.destroyed) fail(503, "ytasks_unavailable", "YTasks is unavailable; the result of a submitted action may be unknown");
+      } catch (error) {
+        if (!res.destroyed && error instanceof ResultError) fail(error.status, "result_action", error.message);
+        else if (!res.destroyed) fail(503, "ytasks_unavailable", "YTasks is unavailable; the result of a submitted action may be unknown");
       } finally {
         if (poll) res.off("close", cancel);
       }

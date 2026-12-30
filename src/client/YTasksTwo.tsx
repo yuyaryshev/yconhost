@@ -13,6 +13,7 @@ import { stackLayout, conditionText, displayState, groupTasks, isEditableDraft, 
   type Job, type Lane, type Page, type Visibility } from "./ytasksTwoModel.js";
 import { DraftEditor, Schedule, validCondition } from "./YTasksTwoDraft.js";
 import "./ytasksTwo.css";
+import { resultItems } from "../shared/ytasksResultActions.js";
 
 type BoardProps = {
   dialog: ReturnType<typeof useDialogStore>; alerts: ReturnType<typeof useBoardAlerts>; onOpen: (id: number) => void;
@@ -93,7 +94,7 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
     {note && <div className="two-condition">{note}</div>}
     {reason && <div className={state === "failure" ? "two-error" : "two-muted"}>{reason}</div>}
     {!question && wait?.reason === "Question" && <div className="two-error">{wait.text}</div>}
-    {(review || accept || canAsk || job.acceptAt) && <div className="two-line two-actions">
+    {(review || accept || canAsk || job.acceptAt || resultItems(job).length > 0) && <div className="two-line two-actions">
       {remaining !== null ? <time className="two-good" title={deadline}><Clock3 size={15} /> {review ? "Приёмка" : "Закрытие"} через {Math.ceil(remaining / 1000)} с</time>
         : review && job.result ? <button className="two-result" onClick={() => ctx.onOpen(job.id)} title={job.result}><FileText size={15} /><span>{job.result}</span></button> : null}
       <div className="two-tools">

@@ -11,6 +11,7 @@ import { isPassiveMouseMove, isWindowsTerminalReply, restoreConptyMouse } from "
 import { currentScreenText } from "./terminalScreen.js";
 import { ScreenSelection, type ScreenSnapshot } from "./ScreenSelection.js";
 import { PinnedText } from "./PinnedTextPanel.js";
+import { ProjectActionsMenu } from "./YTasksResults.js";
 import { codexThreadLink, launchesCodex } from "./codexThreadLink.js";
 import { ConsoleInputPanel, useInputPanel } from "./ConsoleInputPanel.js";
 import { unreadCards } from "./cards.js";
@@ -1479,7 +1480,10 @@ function TerminalPane({
       {nativeError ? <div role="alert">{nativeError}</div> : null}
       {!isReadonly ? <ExternalControlPanel key={`control-${consoleRecord.id}`} consoleId={consoleRecord.id} /> : null}
       {consoleRecord.runtimeAgent ? <AgentConsoleControls key={`agent-${consoleRecord.id}`} consoleId={consoleRecord.id} onChanged={onChanged} processActive={canRestart} /> : null}
-      {taskBand ? <div className="ytasks-console-band">{pinned}{taskBand}</div> : pinned}
+      {taskBand ? <div className="ytasks-console-band">
+        <div className="ytasks-project-info">{pinned}<ProjectActionsMenu key={consoleRecord.id} consoleId={consoleRecord.id} /></div>
+        {taskBand}
+      </div> : pinned}
       {!cardsCollapsed ? <CardsPanel cards={filteredCards} /> : null}
       <div className="terminal-stage" ref={stageRef} hidden={consoleRecord.runtimeAgent && !canRestart}>
         <div ref={hostRef} className="terminal-host" hidden={!isReadonly && !canRestart} inert={Boolean(screenSelection)} />

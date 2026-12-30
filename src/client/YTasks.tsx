@@ -6,6 +6,8 @@ import "./ytasks.css";
 import { inWork, repeatDuration, useTaskAlerts, type UpdatePage } from "./ytasksAlerts.js";
 import { acceptanceControl, acceptanceDelay, acceptActionItems, autoConfirmDelay, BoardOrder, boardStart, byAssignee, canEditTask, doneLabel, draftControls, draftCountdown, duration, editChanges, newerReceipt, nextMode, taskAssignees, type ConsoleTarget, type DoneMode, type TaskEdit } from "./ytasksBoard.js";
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
+import { resultItems } from "../shared/ytasksResultActions.js";
+import { ResultEntries } from "./YTasksResults.js";
 
 type Store = ReturnType<typeof useDialogStore>;
 type Payload = Record<string, unknown>;
@@ -209,7 +211,9 @@ export function AcceptActionMenu({ task, action, refresh }: {
   const [openRevision, setOpenRevision] = useState<number>();
   const [closing, setClosing] = useState(false);
   const items = acceptActionItems(task);
-  if (!items.length) return null;
+  const materials = resultItems(task).length > 0;
+  if (!items.length && !materials) return null;
+  const title = materials ? "Материалы и действия результата" : "Действия при приёмке";
   async function run(text: string) {
     if (action.busy || closing) return;
     setClosing(true);
@@ -227,10 +231,12 @@ export function AcceptActionMenu({ task, action, refresh }: {
   }
   return <>
     <MenuProvider open={openRevision === task.revision} setOpen={open => setOpenRevision(open ? task.revision : undefined)} placement="bottom-end">
-      <MenuButton className="icon-button ytasks-more" disabled={action.busy || closing} title="Действия при приёмке" aria-label="Действия при приёмке">
+      <MenuButton className="icon-button ytasks-more" disabled={action.busy || closing} title={title} aria-label={title}>
         <Ellipsis size={18} />
       </MenuButton>
-      <Menu portal gutter={4} className="ytasks-accept-menu" unmountOnHide>
+      <Menu portal gutter={4} className={materials ? "ytasks-accept-menu ytasks-materials" : "ytasks-accept-menu"} unmountOnHide>
+        {materials && <ResultEntries task={task} />}
+        {materials && items.length > 0 && <div className="ytasks-materials-title">Создать поручение</div>}
         {items.map((text, index) => <MenuItem key={index} hideOnClick={false} disabled={action.busy || closing}
           onClick={() => void run(text)}>{text}</MenuItem>)}
       </Menu>
@@ -483,7 +489,7 @@ export function YTasksBoard({ dialog, consoles, onOpen, onConsole, groupByAssign
                   {!groupByAssignee ? <td><ActorLink actor={task.assignee} onConsole={onConsole} /></td> : null}
                   <td><Status task={task} /></td><td><BoardTime task={task} now={now} /></td>
                   <td><div className="ytasks-row-actions">
-                    {!error && (acceptanceControl(task) || acceptActionItems(task).length > 0) ? <BoardAcceptance task={task} refresh={() => setVersion(v => v + 1)} /> : null}
+                    {!error && (acceptanceControl(task) || acceptActionItems(task).length > 0 || resultItems(task).length > 0) ? <BoardAcceptance task={task} refresh={() => setVersion(v => v + 1)} /> : null}
                     {!error && task.status === "draft" ? <DraftActions task={task} action={draftAction} refresh={result => {
                       if (result) setDraftReceipt(result.task);
                       setVersion(v => v + 1);
@@ -580,7 +586,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     if (!enabled) return null;
     const accept = acceptanceControl(task);
     const sendBack = review && task.allowedActions.includes("return");
-    if (!accept && !sendBack && !acceptActionItems(task).length) return null;
+    if (!accept && !sendBack && !acceptActionItems(task).length && !resultItems(task).length) return null;
     if (sendBack && returnAt === position) return <form className="ytasks-review" onSubmit={event => { event.preventDefault(); void submit("return"); }}>
       <textarea autoFocus required aria-label="Что доработать" placeholder="Что нужно доработать?" rows={2} readOnly={action.busy} value={comment} onChange={event => setComment(event.target.value)} />
       <button type="submit" className="secondary-button ytasks-return" disabled={action.busy || !comment.trim()}>Вернуть на доработку</button>

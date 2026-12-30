@@ -15,6 +15,12 @@
   border-bottom: 1px solid var(--border);
 }
 .ytasks-console-band .pinned-text { grid-column: 1; margin: 0; border: 0; background: none; }
+.ytasks-project-info { grid-column: 1; min-width: 0; }
+.ytasks-project-actions {
+  display: inline-flex; gap: 5px; align-items: center; color: var(--primary); background: none;
+  margin: 2px 16px 6px; padding: 2px 0; border: 0; font-size: 13px; cursor: pointer;
+}
+.ytasks-project-actions:hover { text-decoration: underline; }
 .ytasks-recent { grid-column: 3; min-width: 0; padding: 4px 8px; align-self: start; }
 .ytasks-recent > small, .ytasks-occupancy { color: var(--text-muted); font-size: 12px; }
 .ytasks-occupancy { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
@@ -109,6 +115,17 @@
 }
 .ytasks-assignees [role="option"] { cursor: pointer; }
 .ytasks-assignees small { color: var(--text-muted); }
+.ytasks-accept-menu.ytasks-materials { width: min(490px, calc(100vw - 24px)); max-width: none; max-height: min(70dvh, var(--popover-available-height, 70dvh)); }
+.ytasks-materials-title { padding: 7px 10px; color: var(--text-muted); font-weight: 600; font-size: 13px; }
+.ytasks-materials-title:not(:first-child) { border-top: 1px solid var(--border); margin-top: 4px; }
+.ytasks-material { display: flex; align-items: stretch; }
+.ytasks-material [role="menuitem"] { display: flex; align-items: flex-start; gap: 10px; white-space: normal; flex: 1; min-width: 0; }
+.ytasks-material svg { flex: none; color: var(--primary); }
+.ytasks-material span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ytasks-material code { display: block; color: var(--text-muted); font-size: 12px; margin-top: 3px; unicode-bidi: isolate; }
+.ytasks-material .ytasks-remove-material { flex: none; align-items: center; }
+.ytasks-remove-material svg, .ytasks-material-status[role="alert"] { color: var(--danger); }
+.ytasks-material-status { padding: 6px 10px; overflow-wrap: anywhere; }
 .ytasks-accept-menu [aria-disabled="true"] { opacity: .65; cursor: wait; }
 .ytasks-created { order: 1; flex-basis: 100%; font-size: 13px; color: var(--success); }
 .ytasks-alert { width: 116px; padding: 4px; }
