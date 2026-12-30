@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { conditionText, displayState, groupTasks, lanes, composerRows, visible, type Job, type Question } from "../src/client/ytasksTwoModel.js";
+import { conditionText, displayState, groupTasks, lanes, stackLayout, visible, type Job, type Question } from "../src/client/ytasksTwoModel.js";
 
 const owner = { id: "owner", name: "Юрий", consoleId: null };
 const worker = { id: "codexes:worker", name: "Таня", consoleId: "worker" };
@@ -9,14 +9,24 @@ const task = (id: number, patch: Partial<Job> = {}) => ({
 const ask = (id: number): Question => ({ id, text: String(id), author: worker, recipient: owner,
   answer: null, blocking: false, allowedActions: ["answerQuestion"] });
 
-it("offers exactly one primary editor plus one per review, never per running or queued row", () => {
-  const layout = (jobs: Job[]) => composerRows(lanes(jobs, new Set()));
-  expect(layout([])).toEqual({ primary: 0, reviews: new Map() });
-  const running = task(1, { status: "running" });
-  const queued = task(2, { status: "queued" });
-  expect(layout([running, queued])).toEqual({ primary: 0, reviews: new Map() });
-  expect(layout([task(9), running, task(3), queued])).toEqual({ primary: 1, reviews: new Map([[9, 0], [3, 2]]) });
-  expect(layout([task(9)])).toEqual({ primary: 1, reviews: new Map([[9, 0]]) });
+it("packs both stacks independently when no review has an open follow-up", () => {
+  const tasks = [{ height: 110 }, { height: 180 }, { height: 85 }];
+  const editors = [{ height: 74 }, { height: 400 }];
+  const layout = stackLayout(tasks, editors, 10);
+  expect([...layout.entries()]).toEqual([[editors[0], { order: 0, margin: 0 }], [editors[1], { order: 1, margin: 0 }]]);
+});
+
+it("fits drafts before a link, defers a tall draft, and aligns the next question after multiple follow-ups", () => {
+  const review = { height: 100, link: "r" };
+  const question = { height: 90, link: "q" };
+  const short = { height: 70 }, tall = { height: 300 };
+  const continuations = { height: 220, link: "r" }, answer = { height: 80, link: "q" };
+  const layout = stackLayout([{ height: 120 }, review, question], [short, tall, continuations, answer], 10);
+  expect(layout.get(short)).toEqual({ order: 0, margin: 0 });
+  expect(layout.get(continuations)).toEqual({ order: 1, margin: 50 });
+  expect(layout.get(question)?.margin).toBe(120);
+  expect(layout.get(answer)).toEqual({ order: 2, margin: 0 });
+  expect(layout.get(tall)).toEqual({ order: 3, margin: 0 });
 });
 
 it("uses the same assignee groups as the classic board, including separate Lite modules", () => {
@@ -37,7 +47,6 @@ it("keeps each answer addressed, even when questions cross and one is answered",
   expect(displayState(row)).toBe("waiting");
   first.answer = { text: "Ответ", author: owner, createdAt: "" };
   expect(lanes([row], new Set()).map(lane => lane.question?.id)).toEqual([21]);
-  expect(composerRows(lanes([row], new Set()))).toEqual({ primary: 1, reviews: new Map() });
 });
 
 it("filters only delegated work and never infers the reporter from a parent or the assignee", () => {

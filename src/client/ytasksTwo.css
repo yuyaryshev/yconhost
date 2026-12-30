@@ -57,7 +57,7 @@
 .two-head input, .two-schedule input { max-width: 190px; }
 .ytasks-two input { border-bottom: 1px solid var(--border-strong); padding: 4px; }
 .two-content { overflow: auto; overscroll-behavior: contain; flex: 1; padding: 0 28px 28px; }
-.two-grid, .two-pair {
+.two-grid {
   display: grid;
   grid-template-columns: var(--columns);
   column-gap: var(--gap);
@@ -68,15 +68,23 @@
 .two-fold::after { content: ""; height: 1px; background: var(--border); flex: 1; }
 .two-fold small { color: var(--text-muted); }
 .ytasks-two .two-section { margin-block: 14px 10px; font-size: 16px; color: var(--info); }
-.two-grid { row-gap: 9px; }
-.two-pair { grid-column: 1/-1; pointer-events: none; }
-.two-pair > * { pointer-events: auto; }
-.two-right { grid-column: 2; display: grid; min-width: 0; }
-.ytasks-two .two-review-space {
-  display: block; width: 100%; min-height: 44px;
-  background: #000; border: 1px solid transparent; border-radius: 8px;
+.two-stack, .two-right { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.two-stack > * { margin-top: var(--offset, 0); order: var(--stack-order, 0); }
+.two-right { position: relative; }
+.two-right > .two-draft { align-self: stretch; }
+.two-review-tools {
+  position: absolute; left: 100%; top: 0; bottom: 0; width: var(--gap);
+  display: flex; flex-direction: column; justify-content: center; align-items: center;
+  z-index: 1;
 }
-.ytasks-two .two-review-space:hover { border-color: var(--info); }
+.two-review-tools .two-icon { width: 50px; height: 34px; }
+.two-review-tools .two-icon svg { width: 23px; height: 23px; }
+.two-job:has(.two-review-tools) { min-height: 88px; }
+@media (min-width: 851px) {
+  /* The dispatch arrow belongs to the right stack. Keep its hit area separate. */
+  .ytasks-two:has(.two-arrow) { --gap: 108px; }
+  .two-arrow { z-index: 2; }
+}
 .two-card {
   position: relative;
   padding: 10px 16px;
@@ -132,7 +140,7 @@
 .two-icon[aria-pressed="true"], .two-bell:not([data-mode="off"]) { color: var(--warning); }
 @media (hover: hover) {
   .two-card:not(:hover,:has(:focus-visible),:has([aria-expanded="true"])):not(.two-draft:focus-within,.two-linked:focus-within)
-    :is(.two-icon,.ytasks-more) { opacity: 0; }
+    :is(.two-icon,.ytasks-more,.two-follow) { opacity: 0; }
 }
 .two-draft { align-self: start; padding: 10px 12px; gap: 4px; justify-content: flex-start; background: color-mix(in srgb,var(--tile) 76%,var(--surface)); }
 .two-draft select { max-width: 100%; text-overflow: ellipsis; color: var(--text); }
@@ -154,33 +162,43 @@
   max-height: 36vh; font-size: 15px; color: var(--text);
 }
 .two-draft[data-timed="true"] { border-color: color-mix(in srgb,var(--good) 40%,var(--tile)); background: color-mix(in srgb,var(--good) 8%,var(--surface)); }
+.ytasks-two .two-follow {
+  position: relative; height: 34px; width: 50px; border-radius: 5px;
+  color: var(--info); border: 1px solid transparent;
+}
+.ytasks-two .two-follow:hover { border-color: currentColor; background: var(--surface-bg-hover); }
+.two-review-tools .two-follow span { transform: scaleX(-1); background: currentColor; }
 .ytasks-two .two-arrow {
   position: absolute; right: calc(100% + 3px); top: calc(50% - 17px); width: 50px; height: 34px;
   color: var(--good); border: 1px solid transparent; border-radius: 5px;
 }
 .ytasks-two .two-arrow:not(:disabled):hover { border-color: var(--good); background: var(--surface-bg-hover); }
-.two-arrow span {
+:is(.two-arrow, .two-follow) span {
   position: absolute; inset: 6px 2px; background: var(--border-strong);
   clip-path: polygon(0 50%, 32% 0, 32% 32%, 40% 32%, 40% 10%, 48% 10%, 48% 90%, 40% 90%, 40% 68%, 32% 68%, 32% 100%,
     0 50%, 55% 50%, 55% 10%, 63% 10%, 63% 90%, 55% 90%, 55% 50%, 70% 50%, 70% 10%, 78% 10%, 78% 90%, 70% 90%, 70% 50%, 85% 50%, 85% 10%, 93% 10%, 93% 90%, 85% 90%, 85% 50%);
 }
 .two-arrow span::before { content: ""; position: absolute; inset: 0 0 0 auto; width: var(--progress); background: currentColor; }
-.two-pair[data-link] { --line: #c59134; --ink: var(--warning); }
-.two-pair[data-link="blocking"] { --line: #bd4c5b; --ink: #ffa7b2; }
-:root[data-theme="light"] .two-pair[data-link="blocking"] { --ink: #aa1933; }
-.two-pair[data-link] .two-card { border-color: var(--line); box-shadow: inset 0 0 0 .5px var(--line); }
+:is(.two-pair,.two-related)[data-link] { --line: #c59134; --ink: var(--warning); }
+:is(.two-pair,.two-related)[data-link="blocking"] { --line: #bd4c5b; --ink: #ffa7b2; }
+:root[data-theme="light"] :is(.two-pair,.two-related)[data-link="blocking"] { --ink: #aa1933; }
+:is(.two-pair,.two-related)[data-link] .two-card { border-color: var(--line); box-shadow: inset 0 0 0 .5px var(--line); }
+:is(.two-pair,.two-related)[data-link="follow"] { --line: var(--info); --ink: var(--info); }
 .two-linked { background: color-mix(in srgb,var(--line) 13%,var(--surface)); color: var(--ink); }
 .two-question { padding-top: 8px; margin-top: 2px; border-top: 1px solid color-mix(in srgb,var(--line) 44%,transparent); color: var(--ink); white-space: pre-wrap; }
-.two-bridge { position: absolute; right: 100%; top: 50%; width: calc(var(--gap) + 2px); height: 4px; background: var(--line); }
+.two-bridge { position: absolute; pointer-events: none; right: 100%; top: 16px; width: calc(var(--gap) + 2px); height: 3px; background: var(--line); }
 .two-bridge::before, .two-bridge::after { content: ""; position: absolute; width: 12px; height: 12px; border-radius: 50%; background: var(--line); top: -4px; left: -6px; }
 .two-bridge::after { left: auto; right: -6px; }
 .two-reply { white-space: pre-wrap; color: var(--good); }
 @media (max-width: 850px) {
   .ytasks-two { --columns: minmax(0,1fr); --gap: 18px; }
   .two-content,.two-head { padding-inline: 10px; }
-  .two-pair { grid-column: 1; gap: 18px; }
-  .two-grid { display: flex; flex-direction: column; }
-  .two-grid > * { order: var(--row); }
+  .two-grid { display: flex; flex-direction: column; gap: 12px; }
+  .two-stack { display: contents; }
+  .two-stack > * { order: var(--mobile, 999999); margin-top: 0; }
+  .two-review-tools { position: static; width: auto; flex-direction: row; justify-content: flex-end; }
+  .two-follow { transform: rotate(90deg); }
+  .two-related { margin-top: 8px; }
   .ytasks-two .two-arrow { position: relative; inset: auto; align-self: flex-end; }
   .two-project { margin-left: 0; }
   .two-bridge { top: auto; bottom: 100%; right: 50%; width: 4px; height: 20px; }

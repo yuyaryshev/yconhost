@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import {
   ArrowLeftRight, Bell, BellRing, Bot, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp,
@@ -8,7 +8,7 @@ import {
 import { AcceptActionMenu, alertLabels, deliveryReasons, invoke, useAction, useBoardAlerts, useRead } from "./YTasks.js";
 import { acceptanceControl, boardStart, BoardOrder, duration } from "./ytasksBoard.js";
 import { inWork } from "./ytasksAlerts.js";
-import { composerRows, conditionText, displayState, groupTasks, lanes, visibilityLabels,
+import { stackLayout, conditionText, displayState, groupTasks, lanes, visibilityLabels,
   type Job, type Lane, type Page, type Visibility } from "./ytasksTwoModel.js";
 import { DraftEditor, Schedule, validCondition } from "./YTasksTwoDraft.js";
 import "./ytasksTwo.css";
@@ -28,7 +28,7 @@ const states: Record<string, [string, typeof Check]> = {
   draft: ["Черновик", CirclePause], cancelled: ["Отменено", X]
 };
 
-function Left({ lane, ctx, toggleAsk }: { lane: Lane; ctx: Context; toggleAsk: () => void }) {
+function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; toggleAsk: () => void; follow?: () => void }) {
   const { job, question, ask } = lane;
   const { now, alerts, page, refresh } = ctx;
   const action = useAction();
@@ -55,6 +55,9 @@ function Left({ lane, ctx, toggleAsk }: { lane: Lane; ctx: Context; toggleAsk: (
     await action.send({ action: accept.action, taskId: job.id, expectedRevision: job.revision });
     refresh();
   }
+  const check = accept && <button className="two-icon two-good" aria-label={accept.deadline ? "Отменить приёмку" : accept.label}
+    title={accept.deadline ? "Отменить приёмку" : accept.label} disabled={action.busy || until === 0}
+    onClick={acceptJob}>{accept.deadline ? <Undo2 /> : <Check />}</button>;
   return <article className="two-card two-job" data-task={job.id} data-state={state}>
     <div className="two-line two-meta">
       <button className="two-id" onClick={() => ctx.onOpen(job.id)}>№{job.id}</button>
@@ -85,12 +88,15 @@ function Left({ lane, ctx, toggleAsk }: { lane: Lane; ctx: Context; toggleAsk: (
       {until !== null ? <span className="two-good"><Clock3 size={15} /> Принятие через {until} с</span>
         : review && job.result ? <button className="two-result" onClick={() => ctx.onOpen(job.id)} title={job.result}><FileText size={15} /><span>{job.result}</span></button> : null}
       <div className="two-tools">
-        {accept && <button className="two-icon two-good" aria-label={accept.deadline ? "Отменить приёмку" : accept.label}
-          title={accept.deadline ? "Отменить приёмку" : accept.label} disabled={action.busy || until === 0}
-          onClick={acceptJob}>{accept.deadline ? <Undo2 /> : <Check />}</button>}
+        {!review && check}
         {canAsk && <button className="two-icon" aria-label="Задать вопрос" title="Задать вопрос" aria-pressed={!!ask} onClick={toggleAsk}><CircleHelp /></button>}
         <AcceptActionMenu task={job} action={action} refresh={refresh} />
       </div>
+    </div>}
+    {review && (check || follow) && <div className="two-review-tools">
+      {check}
+      {follow && <button type="button" className="two-follow" title="Новое поручение в продолжение"
+        aria-label={"Продолжить: " + job.title} onClick={follow}><span /></button>}
     </div>}
     {question && <div className="two-question"><MessageCircleQuestion size={17} />{question.text}</div>}
     {!question && answer?.answer && <div className="two-reply"><b>{answer.answer.author.name}:</b> {answer.answer.text}</div>}
@@ -113,7 +119,6 @@ function Correspondence({ lane, finish, onOpen }: { lane: Lane; finish: () => vo
     if (result) { sessionStorage.removeItem(key); setText(""); finish(); }
   }
   return <section className="two-card two-linked" data-for={job.id} data-question={question?.id}>
-    <span className="two-bridge" aria-hidden="true" />
     <div className="two-line"><MessageCircleQuestion size={17} /><b>{incoming ? "Ответ" : "Вопрос"} · {who.name} · <button className="two-id" onClick={() => onOpen(job.id)}>№{job.id}</button></b>
       {!question && <button className="two-icon two-push" title="Закрыть вопрос" aria-label="Закрыть вопрос" onClick={() => { sessionStorage.removeItem(key); finish(); }}><X /></button>}</div>
     {editable ? <>
@@ -126,6 +131,32 @@ function Correspondence({ lane, finish, onOpen }: { lane: Lane; finish: () => vo
   </section>;
 }
 
+// Measure actual card heights: resizing the window or typing in an editor can
+// change the alignment without any board data changing. Keep editors mounted.
+function useStackAlignment(signature: string, collapsed: boolean) {
+  const grid = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const root = grid.current;
+    if (!root || collapsed) return;
+    const [left, right] = Array.from(root.children, stack => Array.from(stack.children) as HTMLElement[]);
+    const measure = (el: HTMLElement) => ({ el, link: el.dataset.anchor, height: el.getBoundingClientRect().height });
+    function align() {
+      const tasks = left.map(measure), drafts = right.map(measure);
+      const layout = stackLayout(tasks, drafts, parseFloat(getComputedStyle(root!.firstElementChild!).rowGap));
+      for (const item of [...tasks, ...drafts]) {
+        const pos = layout.get(item);
+        item.el.style.setProperty("--offset", (pos?.margin ?? 0) + "px");
+        item.el.style.setProperty("--stack-order", String(pos?.order ?? 0));
+      }
+    }
+    align();
+    const observer = new ResizeObserver(align);
+    for (const card of [...left, ...right]) observer.observe(card);
+    return () => observer.disconnect();
+  }, [signature, collapsed]);
+  return grid;
+}
+
 function Category({ id, name, jobs, ctx, canCreate }: {
   id: string; name: string; jobs: Job[]; ctx: Context; canCreate: boolean;
 }) {
@@ -133,58 +164,68 @@ function Category({ id, name, jobs, ctx, canCreate }: {
   const [asking, setAsking] = useState(new Set<number>());
   const drafts = jobs.filter(job => job.status === "draft" && job.type === "ordinary");
   const left = lanes(jobs.filter(job => !drafts.includes(job)), asking);
-  const { primary, reviews } = composerRows(left);
   const prefix = "ytasks2.compose." + id + ".";
-  const [kept, remember] = useState(() => new Set(Object.keys(sessionStorage)
-    .filter(key => key.startsWith(prefix)).map(key => Number(key.slice(prefix.length))).filter(Boolean)));
+  const [continuations, setContinuations] = useState(() => new Map(Object.keys(sessionStorage)
+    .filter(key => key.startsWith(prefix) && key !== prefix + "0")
+    .map(key => [key, Number(key.slice(prefix.length).split(":")[0])])));
+  function follow(review: number) {
+    const key = prefix + review + ":" + crypto.randomUUID();
+    setContinuations(prev => new Map(prev).set(key, review));
+    ctx.rememberCategory(id, true);
+  }
   function toggle(jobId: number, open: boolean) {
     const next = new Set(asking);
     if (open) next.add(jobId); else next.delete(jobId);
     setAsking(next);
   }
-  function position(index: number) {
-    return { gridRow: index + 1, order: index + 1 };
+  function editor(localKey?: string, review?: number, job?: Job) {
+    return <DraftEditor key={localKey ?? "draft:" + job!.id} job={job} localKey={localKey} review={review} assigneeId={id}
+      reviewTitle={review ? jobs.find(task => task.id === review)?.title : undefined}
+      actors={ctx.page.actors} now={ctx.now} refresh={ctx.refresh} onOpen={ctx.onOpen}
+      keep={() => ctx.rememberCategory(id, true)}
+      clear={() => {
+        if (localKey) sessionStorage.removeItem(localKey);
+        if (!Object.keys(sessionStorage).some(key => key.startsWith(prefix))) ctx.rememberCategory(id, false);
+        if (review && localKey) setContinuations(prev => { const next = new Map(prev); next.delete(localKey); return next; });
+      }} />;
   }
-  const editors: { row: number; review?: number; job?: Job }[] = [];
-  if (canCreate) {
-    editors.push({ row: primary });
-    for (const [review, row] of reviews) editors.push({ row, review });
-  }
-  let end = Math.max(left.length, canCreate ? primary + 1 : 0);
-  for (const job of drafts) editors.push({ job, row: end++ });
-  // A review may be accepted in another tab before a follow-up has been sent.
-  for (const review of kept) if (canCreate && !reviews.has(review)) editors.push({ review, row: end++ });
+  const pending = new Map(continuations);
+  const pairs = left.map((lane, i) => {
+    const { job, question, ask } = lane;
+    const key = job.id + ":" + (question?.id ?? "main");
+    const children: React.ReactNode[] = [];
+    if (question || ask) children.push(<Correspondence key="reply" lane={lane} onOpen={ctx.onOpen}
+      finish={() => { if (ask) toggle(job.id, false); ctx.refresh(); }} />);
+    for (const [localKey, review] of pending) if (review === job.id) {
+      children.push(editor(localKey, review));
+      pending.delete(localKey);
+    }
+    const link = question?.blocking ? "blocking" : question || ask ? "question" : children.length ? "follow" : undefined;
+    return { key, lane, link, children, order: i * 2 };
+  });
+  const grid = useStackAlignment(JSON.stringify([pairs.map(p => [p.key, p.link]), drafts.map(t => t.id), [...pending.keys()], canCreate]), collapsed);
   return <section className="two-project" data-category={id}>
     <button className="two-fold" aria-expanded={!collapsed} onClick={() => collapse(!collapsed)}>
       {collapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}<Folder size={16} />{name}
       <small>{jobs.length}</small>
     </button>
-    <div className="two-grid" hidden={collapsed}>
-      {left.map((lane, i) => {
-        const { job, question, ask } = lane;
-        const link = question?.blocking ? "blocking" : question || ask ? "question" : undefined;
-        return <div className="two-pair" data-link={link} key={job.id + ":" + (question?.id ?? "main")} style={position(i)}>
-          <Left lane={lane} ctx={ctx} toggleAsk={() => toggle(job.id, !asking.has(job.id))} />
-          {link && <Correspondence lane={lane} onOpen={ctx.onOpen} finish={() => { if (ask) toggle(job.id, false); ctx.refresh(); }} />}
-        </div>;
-      })}
-      {editors.map(({ row, job, review }) => {
-        const localKey = job ? undefined : prefix + (review ?? 0);
-        return <div className="two-right" key={localKey ?? "draft:" + job!.id} style={position(row)}>
-          <DraftEditor job={job} localKey={localKey} review={review} assigneeId={id}
-            reviewTitle={review ? jobs.find(task => task.id === review)?.title : undefined}
-            actors={ctx.page.actors} now={ctx.now} refresh={ctx.refresh} onOpen={ctx.onOpen}
-            keep={() => {
-              ctx.rememberCategory(id, true);
-              if (review) remember(prev => prev.has(review) ? prev : new Set(prev).add(review));
-            }}
-            clear={() => {
-              if (localKey) sessionStorage.removeItem(localKey);
-              if (!Object.keys(sessionStorage).some(key => key.startsWith(prefix))) ctx.rememberCategory(id, false);
-              if (review) remember(prev => { const next = new Set(prev); next.delete(review); return next; });
-            }} />
-        </div>;
-      })}
+    <div className="two-grid" ref={grid} hidden={collapsed}>
+      <div className="two-stack">
+        {pairs.map(({ key, lane, link, order }) =>
+          <div className="two-pair" key={key} data-link={link} data-anchor={link && key} style={{ "--mobile": order } as React.CSSProperties}>
+            <Left lane={lane} ctx={ctx} toggleAsk={() => toggle(lane.job.id, !asking.has(lane.job.id))}
+              follow={canCreate ? () => follow(lane.job.id) : undefined} />
+          </div>)}
+      </div>
+      <div className="two-stack">
+        {canCreate && <div className="two-right" key="new">{editor(prefix + "0")}</div>}
+        {drafts.map(job => <div className="two-right" key={"draft:" + job.id}>{editor(undefined, undefined, job)}</div>)}
+        {pairs.map(({ key, link, children, order }) => link &&
+          <div className="two-right two-related" key={key} data-anchor={key} data-link={link} style={{ "--mobile": order + 1 } as React.CSSProperties}>
+            <span className="two-bridge" aria-hidden="true" />{children}
+          </div>)}
+        {Array.from(pending, ([key, review]) => <div className="two-right" key={key}>{editor(key, review)}</div>)}
+      </div>
     </div>
   </section>;
 }

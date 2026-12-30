@@ -56,17 +56,32 @@ export function lanes(jobs: Job[], asking: Set<number>) {
   return rows;
 }
 
-// Only reviews get a second writing space. A question takes over that space
-// while it is open; text typed there is kept by review ID, never by row index.
-export function composerRows(left: Lane[]) {
-  const reviews = new Map<number, number>();
-  let primary = -1;
-  left.forEach(({ job, question, ask }, index) => {
-    if (question || ask) return;
-    if (job.status === "review") reviews.set(job.id, index);
-    else if (primary < 0) primary = index;
-  });
-  return { reviews, primary: primary < 0 ? left.length : primary };
+export type StackItem = { height: number; link?: string };
+
+// Free editors fill the space above the next link only when they fit completely.
+// Add space on the left only if a previous set of replies is taller than its task.
+export function stackLayout(left: StackItem[], right: StackItem[], gap: number) {
+  const free = right.filter(item => !item.link);
+  const linked = new Map(right.filter(item => item.link).map(item => [item.link, item]));
+  const positions = new Map<StackItem, { order: number; margin: number }>();
+  let leftTop = 0, rightTop = 0, next = 0, order = 0;
+  function place(item: StackItem, margin = 0) {
+    positions.set(item, { order: order++, margin });
+    rightTop += item.height + margin + gap;
+  }
+  for (const item of left) {
+    const related = item.link && linked.get(item.link);
+    if (related) {
+      while (next < free.length && rightTop + free[next].height + gap <= leftTop) place(free[next++]);
+      const start = Math.max(leftTop, rightTop);
+      positions.set(item, { order: 0, margin: start - leftTop });
+      place(related, start - rightTop);
+      leftTop = start;
+    }
+    leftTop += item.height + gap;
+  }
+  while (next < free.length) place(free[next++]);
+  return positions;
 }
 
 export function groupTasks(tasks: Job[], mode: Visibility, order?: BoardOrder) {

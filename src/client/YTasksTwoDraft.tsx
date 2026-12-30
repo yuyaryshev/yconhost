@@ -84,7 +84,6 @@ function Description({ value, editable, focus, change }: {
 export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, actors, now, refresh, onOpen, keep, clear }: Props) {
   const [saved] = useState<{ value: Fields; chat: ChatDestination; quick: boolean; reviewTitle?: string } | null>(() =>
     localKey ? JSON.parse(sessionStorage.getItem(localKey) ?? "null") : null);
-  const [opened, open] = useState(false);
   const lastTitle = useRef(saved?.reviewTitle);
   if (reviewTitle) lastTitle.current = reviewTitle;
   const sourceTitle = lastTitle.current;
@@ -105,9 +104,9 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
   if (!draft.current && !pending.current && !sending.current) latest.current = task;
   const value = edit ?? fields(task);
   useEffect(() => {
-    if (localKey && edit && !task && (edit.description.length || edit.startCondition))
+    if (localKey && edit && !task && (review || edit.description.length || edit.startCondition))
       sessionStorage.setItem(localKey, JSON.stringify({ value: edit, chat, quick, reviewTitle: sourceTitle }));
-  }, [localKey, edit, chat, quick, task, sourceTitle]);
+  }, [localKey, edit, chat, quick, task, sourceTitle, review]);
   const condition = value.startCondition;
   const allowed = (key: string) => !task || task.allowedActions.includes(key);
   const active = !!task?.autoConfirmAt && !task.dispatchAt;
@@ -163,7 +162,7 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
     draft.current = next;
     setEdit(next);
     if (!task) {
-      if (next.description.length || next.startCondition) keep(); else clear();
+      if (review || next.description.length || next.startCondition) keep(); else clear();
       return;
     }
     clearTimeout(timer.current);
@@ -174,7 +173,6 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
 
   function resetEditor() {
     clear();
-    open(false);
     update(undefined);
     latest.current = undefined;
     draft.current = undefined;
@@ -214,10 +212,6 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
     }
   }
   const canConfirm = allowed("confirm") && !task?.dispatchAt;
-  if (review && !opened && !edit && !task) {
-    return <button type="button" className="two-review-space" data-review={review}
-      aria-label={"Продолжить: " + sourceTitle} onClick={() => open(true)} />;
-  }
   return <article className="two-card two-draft" data-draft={task?.id ?? "new"} data-review={review} data-timed={timed}>
     {timed && <button type="button" className="two-arrow" aria-label={"Подтвердить задачу №" + task?.id}
       title="Подтвердить сейчас" disabled={!canConfirm || busy || !valid} onClick={() => submit("confirm")}>
@@ -234,7 +228,7 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
         {canConfirm && <button className="two-icon two-send" disabled={busy || !valid} title="Отправить" aria-label="Отправить задачу" onClick={() => submit("confirm")}><Send /></button>}
       </div>
       {task?.title && !task.titlePending && <strong>{task.title}</strong>}
-      <Description value={value.description} editable={editable} focus={opened} change={description => change({ description })} />
+      <Description value={value.description} editable={editable} focus={!!review && !saved} change={description => change({ description })} />
     </div>
     {task && <div className="two-line two-meta">
       {voice && <Mic size={16} />}
