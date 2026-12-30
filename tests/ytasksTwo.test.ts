@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { conditionText, displayState, groupTasks, lanes, placeDrafts, visible, type Job, type Question } from "../src/client/ytasksTwoModel.js";
+import { conditionText, displayState, groupTasks, lanes, composerRows, visible, type Job, type Question } from "../src/client/ytasksTwoModel.js";
 
 const owner = { id: "owner", name: "Юрий", consoleId: null };
 const worker = { id: "codexes:worker", name: "Таня", consoleId: "worker" };
@@ -9,15 +9,24 @@ const task = (id: number, patch: Partial<Job> = {}) => ({
 const ask = (id: number): Question => ({ id, text: String(id), author: worker, recipient: owner,
   answer: null, blocking: false, allowedActions: ["answerQuestion"] });
 
-it("reserves only linked rows and preserves independent manually chosen positions", () => {
-  const rows = [task(2), task(1)];
-  const drafts = [{ key: "fix", slot: 0 }, { key: "second", slot: 1 }];
-  const paired = placeDrafts(lanes(rows, new Set([2])), drafts);
-  expect([...paired.positions]).toEqual([["fix", 1], ["second", 2]]);
-  expect(paired.blanks).toEqual([3]);
-  expect([...placeDrafts(lanes(rows.slice(1), new Set()), drafts).positions]).toEqual([["fix", 0], ["second", 1]]);
-  expect(placeDrafts([], []).blanks).toEqual([0, 1, 2]);
-  expect(placeDrafts([], [{ slot: 2, key: "last" }]).blanks).toEqual([0, 1, 3]);
+it("offers exactly one primary editor plus one per review, never per running or queued row", () => {
+  const layout = (jobs: Job[]) => composerRows(lanes(jobs, new Set()));
+  expect(layout([])).toEqual({ primary: 0, reviews: new Map() });
+  const running = task(1, { status: "running" });
+  const queued = task(2, { status: "queued" });
+  expect(layout([running, queued])).toEqual({ primary: 0, reviews: new Map() });
+  expect(layout([task(9), running, task(3), queued])).toEqual({ primary: 1, reviews: new Map([[9, 0], [3, 2]]) });
+  expect(layout([task(9)])).toEqual({ primary: 1, reviews: new Map([[9, 0]]) });
+});
+
+it("uses the same assignee groups as the classic board, including separate Lite modules", () => {
+  const current = task(128, { status: "running", project: "YTasks 2" });
+  const previous = task(125, { project: "YTasks" });
+  const other = task(127, { project: "YTasks 2", assignee: owner, origin: "agent" });
+  const lite = [task(10, { type: "lite", classLikeId: "first" }), task(11, { type: "lite", classLikeId: "second" })];
+  const { ordinary, lite: modules } = groupTasks([current, previous, other, ...lite], "all");
+  expect([...ordinary.values()]).toEqual([[current, previous], [other]]);
+  expect([...modules.values()]).toEqual([[lite[0]], [lite[1]]]);
 });
 
 it("keeps each answer addressed, even when questions cross and one is answered", () => {
@@ -28,7 +37,7 @@ it("keeps each answer addressed, even when questions cross and one is answered",
   expect(displayState(row)).toBe("waiting");
   first.answer = { text: "Ответ", author: owner, createdAt: "" };
   expect(lanes([row], new Set()).map(lane => lane.question?.id)).toEqual([21]);
-  expect(placeDrafts(lanes([row], new Set()), [{ slot: 0, key: "free" }]).positions.get("free")).toBe(1);
+  expect(composerRows(lanes([row], new Set()))).toEqual({ primary: 1, reviews: new Map() });
 });
 
 it("filters only delegated work and never infers the reporter from a parent or the assignee", () => {
@@ -37,9 +46,9 @@ it("filters only delegated work and never infers the reporter from a parent or t
   const failure = task(3, { reporter: worker, isFailure: true });
   const draft = task(4, { status: "draft", origin: "voice" });
   const tasks = [delegated, failure, draft, mine];
-  expect(groupTasks(tasks, "issues").get("X")).toEqual({ own: [mine], drafts: [draft], agents: [failure] });
-  expect(groupTasks(tasks, "all").get("X")?.agents).toEqual([delegated, failure]);
-  expect(groupTasks(tasks, "none").get("X")).toEqual({ own: [mine], drafts: [draft], agents: [] });
+  expect(groupTasks(tasks, "issues").ordinary.get(worker.id)).toEqual([failure, draft, mine]);
+  expect(groupTasks(tasks, "all").ordinary.get(worker.id)).toEqual(tasks);
+  expect(groupTasks(tasks, "none").ordinary.get(worker.id)).toEqual([draft, mine]);
   expect(visible(task(5, { reporter: worker, type: "lite" }), "none")).toBe(true);
 });
 

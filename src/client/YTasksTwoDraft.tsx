@@ -1,20 +1,18 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Clock3, FileText, GitBranch, Mic, Pause, Pencil, RotateCw, Send, X, Zap } from "lucide-react";
+import { Clock3, GitBranch, Mic, Pause, Pencil, RotateCw, Send, X, Zap } from "lucide-react";
 import type { TaskActor, TaskDetail } from "../shared/ytasks.js";
 import { destinationError, type ChatDestination } from "../shared/chatgpt.js";
 import { ChatFields, invoke } from "./YTasks.js";
 import { autoConfirmDelay, draftCountdown, newerReceipt } from "./ytasksBoard.js";
 import { conditionText, type Condition, type Job } from "./ytasksTwoModel.js";
 
-export type LocalDraft = { key: string; slot: number; project: string };
-type Fields = { title: string; description: string; assigneeId: string; startCondition: Condition | null };
+type Fields = { description: string; startCondition: Condition | null };
 type Props = {
-  job?: Job; localKey?: string; project: string; actors: TaskActor[]; now: number;
-  refresh: () => void; remove: () => void; created: (id: number) => void;
+  job?: Job; localKey?: string; review?: number; assigneeId: string; actors: TaskActor[]; now: number;
+  refresh: () => void; onOpen: (id: number) => void; keep: () => void; clear: () => void;
 };
 function fields(job?: Job): Fields {
-  return { title: job?.title ?? "", description: job?.description ?? "", assigneeId: job?.assignee.id ?? "",
-    startCondition: job?.startCondition ?? null };
+  return { description: job?.description ?? "", startCondition: job?.startCondition ?? null };
 }
 
 export function Schedule({ value, actors, change }: { value: Condition | null; actors: TaskActor[]; change: (v: Condition | null) => void }) {
@@ -47,13 +45,12 @@ export function validCondition(value: Condition | null) {
   return !!value.consoleId;
 }
 
-export function DraftEditor({ job, localKey, project, actors, now, refresh, remove, created }: Props) {
+export function DraftEditor({ job, localKey, review, assigneeId, actors, now, refresh, onOpen, keep, clear }: Props) {
   const [saved] = useState<{ value: Fields; chat: ChatDestination; quick: boolean } | null>(() =>
     localKey ? JSON.parse(sessionStorage.getItem(localKey) ?? "null") : null);
   const [receipt, update] = useState<Job>();
   const task = receipt && (!job || newerReceipt(receipt, job)) ? receipt : job;
   const [edit, setEdit] = useState<Fields | undefined>(saved?.value);
-  const [description, describe] = useState(!!job?.description);
   const [schedule, configure] = useState(false);
   const [quick, setQuick] = useState(saved?.quick ?? false);
   const [chat, changeChat] = useState<ChatDestination>(saved?.chat ?? { mode: "new" });
@@ -76,8 +73,8 @@ export function DraftEditor({ job, localKey, project, actors, now, refresh, remo
   const deadline = Date.parse(task?.dispatchAt || task?.autoConfirmAt || "");
   const timed = Number.isFinite(deadline);
   const editable = allowed("edit") && !task?.dispatchAt && !busy;
-  const chatError = value.assigneeId === "chatgpt" && !task ? destinationError(chat) : undefined;
-  const valid = !!value.title.trim() && !!value.assigneeId && !chatError && validCondition(condition);
+  const chatError = assigneeId === "chatgpt" && !task ? destinationError(chat) : undefined;
+  const valid = (!!value.description.trim() || !!task?.title && !task.titlePending) && !!assigneeId && !chatError && validCondition(condition);
   const voice = task?.origin === "voice" && active;
   const clock = timed ? draftCountdown(deadline, now).padStart(5, "0") : "";
   const progress = Math.max(0, Math.min(100, (1 - (deadline - now) / autoConfirmDelay) * 100));
@@ -96,7 +93,7 @@ export function DraftEditor({ job, localKey, project, actors, now, refresh, remo
   }
 
   // Serialize edits with the server revision returned by the preceding write.
-  // The first key pauses immediately, even if the new title is temporarily empty.
+  // The first key pauses immediately, even if the description is temporarily empty.
   async function flush() {
     clearTimeout(timer.current);
     while (pending.current) await pending.current;
@@ -105,17 +102,15 @@ export function DraftEditor({ job, localKey, project, actors, now, refresh, remo
     if (!current || !next) return;
     const initial = fields(current);
     const patch: Record<string, unknown> = {};
-    for (const key of Object.keys(initial) as (keyof Fields)[]) {
-      if (key === "title" && !next.title.trim() || key === "startCondition" && !validCondition(next.startCondition)) continue;
-      const field = key === "title" ? next.title.trim() : next[key];
-      if (JSON.stringify(initial[key]) !== JSON.stringify(field)) patch[key] = field;
-    }
+    const validText = !!next.description.trim() || !current.titlePending;
+    if (validText && initial.description !== next.description) patch.description = next.description;
+    if (validCondition(next.startCondition) && JSON.stringify(initial.startCondition) !== JSON.stringify(next.startCondition))
+      patch.startCondition = next.startCondition;
     if (current.autoConfirmAt || Object.keys(patch).length) {
       pending.current = write({ action: "edit", ...patch, pauseAutoConfirm: true });
       try { await pending.current; } finally { pending.current = null; }
     }
-    // The server trims titles. Keep the user's trailing space until the next word.
-    if (draft.current === next && next.title && next.title === next.title.trim() && validCondition(next.startCondition)) {
+    if (draft.current === next && validText && validCondition(next.startCondition)) {
       draft.current = undefined;
       setEdit(undefined);
     }
@@ -125,23 +120,35 @@ export function DraftEditor({ job, localKey, project, actors, now, refresh, remo
     const next = { ...value, ...patch };
     draft.current = next;
     setEdit(next);
-    if (!task) return;
+    if (!task) { keep(); return; }
     clearTimeout(timer.current);
     if (active && !pending.current) void flush().catch(failed);
     else timer.current = setTimeout(() => void flush().catch(failed), 350);
   }
   useEffect(() => () => { if (timer.current && draft.current) void flush().catch(failed); }, []);
 
+  function resetEditor() {
+    clear();
+    update(undefined);
+    latest.current = undefined;
+    draft.current = undefined;
+    setEdit(undefined);
+    setQuick(false);
+    changeChat({ mode: "new" });
+    configure(false);
+    setError("");
+  }
+
   async function submit(kind: "confirm" | "reset" | "pause" | "cancel") {
     if (sending.current || task?.dispatchAt) return;
-    if (kind === "cancel" && !task) { remove(); return; }
+    if (kind === "cancel" && !task) { resetEditor(); return; }
     sending.current = true;
     setBusy(true);
     try {
       if (!latest.current) {
-        await write({ action: "create", title: value.title.trim(), description: value.description, assigneeId: value.assigneeId,
-          autoConfirm: false, ...(quick && { quick }), ...(project && { project }),
-          ...(condition && { startCondition: condition }), ...(value.assigneeId === "chatgpt" && { chatgpt: chat }) });
+        await write({ action: "create", description: value.description, assigneeId,
+          autoConfirm: false, ...(quick && { quick }),
+          ...(condition && { startCondition: condition }), ...(assigneeId === "chatgpt" && { chatgpt: chat }) });
         draft.current = undefined;
         setEdit(undefined);
       } else await flush();
@@ -155,44 +162,37 @@ export function DraftEditor({ job, localKey, project, actors, now, refresh, remo
       if (kind === "pause") await write({}, "pause-auto-confirm");
     } catch (e) { failed(e as Error); }
     finally {
-      if (!job && latest.current) created(latest.current.id);
+      if (!job && latest.current) resetEditor();
       sending.current = false;
       setBusy(false);
     }
   }
-  return <article className="two-card two-draft" data-draft={task?.id ?? "new"} data-timed={timed}>
-    {timed && <div className="two-arrow" style={{ "--progress": (task?.dispatchAt ? 100 : progress) + "%" } as React.CSSProperties} />}
+  const canConfirm = allowed("confirm") && !task?.dispatchAt;
+  return <article className="two-card two-draft" data-draft={task?.id ?? "new"} data-review={review} data-timed={timed}>
+    {timed && <button type="button" className="two-arrow" aria-label={"Подтвердить задачу №" + task?.id}
+      title="Подтвердить сейчас" disabled={!canConfirm || busy || !valid} onClick={() => submit("confirm")}>
+      <span style={{ "--progress": (task?.dispatchAt ? 100 : progress) + "%" } as React.CSSProperties} />
+    </button>}
     <div className="two-line two-meta">
       {voice ? <Mic size={16} /> : <Pencil size={16} />}
-      <span>{voice ? "Голосовая задача" : task ? "Черновик" : "Новая задача"}{task && " №" + task.id}</span>
-      <select aria-label="Исполнитель" value={value.assigneeId} disabled={!editable || task?.assignee.id === "chatgpt"}
-        onChange={e => change({ assigneeId: e.target.value })}>
-        <option value="" disabled>Исполнитель</option>
-        {actors.filter(a => a.id !== "symcode_lite" && (!task || a.id === task.assignee.id || a.id === "owner" || a.id.startsWith("codexes:")))
-          .map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-      </select>
+      {task ? <button className="two-id" onClick={() => onOpen(task.id)}>{voice ? "Голосовая задача" : "Черновик"} №{task.id}</button>
+        : review ? <span>Приёмка №{review}</span> : <span>Новая задача</span>}
+      {timed && <span className="two-good"><Clock3 size={15} /> {task?.dispatchAt ? "Отправляется" : "Отправка через"} {clock}</span>}
       <div className="two-tools">
+        {!task && <button className="two-icon" title="Быстрое поручение" aria-label="Быстрое поручение" aria-pressed={quick} disabled={busy} onClick={() => setQuick(!quick)}><Zap /></button>}
+        {editable && <button className="two-icon" title="Условие запуска" aria-label="Условие запуска" aria-pressed={schedule || !!condition} onClick={() => configure(!schedule)}><GitBranch /></button>}
         {active && allowed("pauseAutoConfirm") && <button className="two-icon" disabled={busy} aria-label="Приостановить таймер" title="Приостановить таймер" onClick={() => submit("pause")}><Pause /></button>}
         {allowed("resetAutoConfirm") && <button className="two-icon" disabled={busy || !valid} aria-label="Запустить таймер" title="Запустить таймер на 3 минуты" onClick={() => submit("reset")}><RotateCw /></button>}
         {allowed("cancel") && <button className="two-icon" title="Удалить черновик" aria-label="Удалить черновик" disabled={busy} onClick={() => submit("cancel")}><X /></button>}
+        {canConfirm && <button className="two-icon two-send" disabled={busy || !valid} title="Отправить" aria-label="Отправить задачу" onClick={() => submit("confirm")}><Send /></button>}
       </div>
     </div>
-    <textarea autoFocus={!job && !saved} rows={1} aria-label="Название" disabled={!editable} placeholder="Название задачи" value={value.title} maxLength={250}
-      onChange={e => change({ title: e.target.value })} />
-    {(description || value.description) && <textarea aria-label="Описание" disabled={!editable} placeholder="Описание" rows={2}
-      maxLength={16384} value={value.description} onChange={e => change({ description: e.target.value })} />}
-    {!task && value.assigneeId === "chatgpt" && <ChatFields value={chat} change={changeChat} />}
+    {task?.title && !task.titlePending && <strong>{task.title}</strong>}
+    <textarea aria-label="Описание" disabled={!editable} placeholder={review ? "Описание отдельного поручения" : "Описание задачи"} rows={2}
+      maxLength={16384} value={value.description} onChange={e => change({ description: e.target.value })} />
+    {!task && assigneeId === "chatgpt" && <ChatFields value={chat} change={changeChat} />}
     {schedule && editable && <Schedule value={condition} actors={actors} change={startCondition => change({ startCondition })} />}
-    <div className="two-line two-actions">
-      {timed && <span className="two-good"><Clock3 size={15} /> {task?.dispatchAt ? "Отправляется" : "Отправка через"} {clock}</span>}
-      {!schedule && condition && validCondition(condition) && <span className="two-condition">{conditionText(condition, actors)}</span>}
-      <div className="two-tools">
-        {editable && !value.description && <button className="two-icon" title="Описание" aria-label="Описание" aria-pressed={description} onClick={() => describe(!description)}><FileText /></button>}
-        {!task && <button className="two-icon" title="Быстрое поручение" aria-label="Быстрое поручение" aria-pressed={quick} onClick={() => setQuick(!quick)}><Zap /></button>}
-        {editable && <button className="two-icon" title="Условие запуска" aria-label="Условие запуска" aria-pressed={schedule || !!condition} onClick={() => configure(!schedule)}><GitBranch /></button>}
-        {allowed("confirm") && !task?.dispatchAt && <button className="two-icon two-send" disabled={busy || !valid} title="Отправить" aria-label="Отправить задачу" onClick={() => submit("confirm")}><Send /></button>}
-      </div>
-    </div>
+    {!schedule && condition && validCondition(condition) && <span className="two-condition">{conditionText(condition, actors)}</span>}
     {(error || chatError) && <div className="two-error" role="alert">{error || chatError}</div>}
   </article>;
 }

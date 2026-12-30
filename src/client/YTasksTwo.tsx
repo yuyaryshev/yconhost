@@ -3,14 +3,14 @@ import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/r
 import {
   ArrowLeftRight, Bell, BellRing, Bot, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp,
   CirclePause, Clock3, FileText, Folder, GitBranch, History, List, LoaderCircle, MessageCircleQuestion,
-  OctagonAlert, Pause, Play, Plus, Search, Send, Terminal, Undo2, UserRound, X, Zap
+  OctagonAlert, Pause, Play, Search, Send, Undo2, X, Zap
 } from "lucide-react";
 import { AcceptActionMenu, alertLabels, deliveryReasons, invoke, useAction, useBoardAlerts, useRead } from "./YTasks.js";
 import { acceptanceControl, boardStart, BoardOrder, duration } from "./ytasksBoard.js";
 import { inWork } from "./ytasksAlerts.js";
-import { conditionText, displayState, groupTasks, isAgent, lanes, placeDrafts, visibilityLabels,
+import { composerRows, conditionText, displayState, groupTasks, isAgent, lanes, visibilityLabels,
   type Job, type Lane, type Page, type Visibility } from "./ytasksTwoModel.js";
-import { DraftEditor, Schedule, validCondition, type LocalDraft } from "./YTasksTwoDraft.js";
+import { DraftEditor, Schedule, validCondition } from "./YTasksTwoDraft.js";
 import "./ytasksTwo.css";
 
 type BoardProps = {
@@ -18,7 +18,7 @@ type BoardProps = {
 };
 type Context = Pick<BoardProps, "onOpen" | "alerts"> & {
   page: Page; now: number; refresh: () => void;
-  local: LocalDraft[]; setLocal: React.Dispatch<React.SetStateAction<LocalDraft[]>>;
+  keep: (id: string) => void;
 };
 
 const states: Record<string, [string, typeof Check]> = {
@@ -64,7 +64,7 @@ function Left({ lane, ctx, toggleAsk }: { lane: Lane; ctx: Context; toggleAsk: (
       <span className="two-status">{label} <Icon size={16} /></span>
     </div>
     <div className="two-line">
-      <button className="two-title" onClick={() => ctx.onOpen(job.id)}>{job.title}</button>
+      <button className="two-title" onClick={() => ctx.onOpen(job.id)}>{job.title || job.description?.slice(0, 120) || "Задача №" + job.id}</button>
       {canSchedule && <button className="two-icon" aria-label="Изменить условие запуска" title="Изменить условие запуска"
         onClick={() => configure(schedule === undefined ? job.startCondition ?? null : undefined)}><GitBranch /></button>}
       {(inWork(job.status) || watch) && <button className="two-icon two-bell" data-mode={mode} aria-label={alertLabels[mode][0]} title={alertLabels[mode][1]}
@@ -126,49 +126,40 @@ function Correspondence({ lane, finish }: { lane: Lane; finish: () => void }) {
   </section>;
 }
 
-const blank = { own: [], agents: [], drafts: [] };
-type Group = ReturnType<typeof groupTasks> extends Map<string, infer G> ? G : never;
-function Project({ project, group, ctx, matches }: {
-  project: string; group: Group; ctx: Context; matches: (job: Job) => boolean;
+function Category({ id, name, jobs, ctx, canCreate }: {
+  id: string; name: string; jobs: Job[]; ctx: Context; canCreate: boolean;
 }) {
   const [collapsed, collapse] = useState(false);
   const [asking, setAsking] = useState(new Set<number>());
-  const local = ctx.local.filter(d => d.project === project);
-  const [slots, setSlots] = useState(new Map<number, number>());
-  const own = lanes(group.own.filter(matches), asking);
-  const agents = lanes(group.agents.filter(matches), asking);
-  const left = [...own, ...agents];
-  const fixed = local.map(d => ({ ...d, job: undefined as Job | undefined }));
-  const drafts = group.drafts.filter(matches).sort((a, b) => a.id - b.id);
-  const end = Math.max(left.length, ...local.map(d => d.slot + 1));
-  const remote = drafts.map((job, i) => ({
-    key: "draft:" + job.id, slot: slots.get(job.id) ?? end + i, job
-  }));
-  const positions = placeDrafts(left, [...fixed, ...remote]);
-  const canCreate = ctx.page.allowedActions.includes("create");
-  function toggle(id: number, open: boolean) {
+  const drafts = jobs.filter(job => job.status === "draft" && job.type === "ordinary");
+  const left = lanes(jobs.filter(job => !drafts.includes(job)), asking);
+  const { primary, reviews } = composerRows(left);
+  const prefix = "ytasks2.compose." + id + ".";
+  const [kept, remember] = useState(() => new Set(Object.keys(sessionStorage)
+    .filter(key => key.startsWith(prefix)).map(key => Number(key.slice(prefix.length))).filter(Boolean)));
+  function toggle(jobId: number, open: boolean) {
     const next = new Set(asking);
-    if (open) next.add(id); else next.delete(id);
+    if (open) next.add(jobId); else next.delete(jobId);
     setAsking(next);
   }
-  function add(slot: number) {
-    ctx.setLocal(prev => [...prev, { project, slot, key: "ytasks2.manual." + crypto.randomUUID() }]);
+  function position(index: number) {
+    return { gridRow: index + 1, order: index + 1 };
   }
-  function remove(key: string) {
-    sessionStorage.removeItem(key);
-    ctx.setLocal(rows => rows.filter(d => d.key !== key));
+  const editors: { row: number; review?: number; job?: Job }[] = [];
+  if (canCreate) {
+    editors.push({ row: primary });
+    for (const [review, row] of reviews) editors.push({ row, review });
   }
-  function position(i: number) {
-    const gridRow = i + 1 + Number(agents.length > 0 && i >= own.length);
-    return { gridRow, order: gridRow };
-  }
-  return <section className="two-project" data-project={project}>
+  let end = Math.max(left.length, canCreate ? primary + 1 : 0);
+  for (const job of drafts) editors.push({ job, row: end++ });
+  // A review may be accepted in another tab before a follow-up has been sent.
+  for (const review of kept) if (canCreate && !reviews.has(review)) editors.push({ review, row: end++ });
+  return <section className="two-project" data-category={id}>
     <button className="two-fold" aria-expanded={!collapsed} onClick={() => collapse(!collapsed)}>
-      {collapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}<Folder size={16} />{project || "Без проекта"}
-      <small>{left.length + drafts.length + local.length}</small>
+      {collapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}<Folder size={16} />{name}
+      <small>{jobs.length}</small>
     </button>
     <div className="two-grid" hidden={collapsed}>
-      {agents.length > 0 && <div className="two-agents" style={{ gridRow: own.length + 1, order: own.length + 1 }}><Bot size={17} /> Задачи агентов <small>{agents.length}</small></div>}
       {left.map((lane, i) => {
         const { job, question, ask } = lane;
         const link = question?.blocking ? "blocking" : question || ask ? "question" : undefined;
@@ -177,18 +168,21 @@ function Project({ project, group, ctx, matches }: {
           {link && <Correspondence lane={lane} finish={() => { if (ask) toggle(job.id, false); ctx.refresh(); }} />}
         </div>;
       })}
-      {[...fixed, ...remote].map(({ key, job, slot }) =>
-        <div className="two-right" key={key} style={position(positions.positions.get(key)!)}>
-          <DraftEditor job={job} localKey={job ? undefined : key} project={project} actors={ctx.page.actors} now={ctx.now} refresh={ctx.refresh}
-            remove={() => remove(key)}
-            created={id => {
-              setSlots(prev => new Map(prev).set(id, slot));
-              remove(key);
-              ctx.refresh();
+      {editors.map(({ row, job, review }) => {
+        const localKey = job ? undefined : prefix + (review ?? 0);
+        return <div className="two-right" key={localKey ?? "draft:" + job!.id} style={position(row)}>
+          <DraftEditor job={job} localKey={localKey} review={review} assigneeId={id}
+            actors={ctx.page.actors} now={ctx.now} refresh={ctx.refresh} onOpen={ctx.onOpen}
+            keep={() => {
+              ctx.keep(id);
+              if (review) remember(prev => prev.has(review) ? prev : new Set(prev).add(review));
+            }}
+            clear={() => {
+              if (localKey) sessionStorage.removeItem(localKey);
+              if (review) remember(prev => { const next = new Set(prev); next.delete(review); return next; });
             }} />
-        </div>)}
-      {canCreate && positions.blanks.map(i => <button key={"blank:" + i} className="two-blank" style={position(i)}
-        onClick={() => add(i)}><Plus size={18} />Новая задача</button>)}
+        </div>;
+      })}
     </div>
   </section>;
 }
@@ -197,13 +191,12 @@ const poll = (page: Page) => page.tasks.some(job => job.dispatchAt || job.accept
 export function YTasksTwo({ dialog, alerts, onOpen }: BoardProps) {
   const open = dialog.useState("open");
   const [version, bump] = useState(0);
-  const [mode, setMode] = useState<Visibility>("issues");
-  const [local, setLocal] = useState<LocalDraft[]>(() => JSON.parse(sessionStorage.getItem("ytasks2.slots") ?? "[]"));
-  useEffect(() => sessionStorage.setItem("ytasks2.slots", JSON.stringify(local)), [local]);
+  const [mode, setMode] = useState<Visibility>("all");
   const [history, setHistory] = useState(false);
-  const [project, select] = useState<string | null>(null);
-  const [created, create] = useState<string[]>([]);
-  const [newName, name] = useState<string>();
+  const [category, select] = useState("");
+  const [expanded, expand] = useState(() => new Set(["ordinary", "lite"]));
+  const [kept, keep] = useState(() => new Set(Object.keys(sessionStorage)
+    .filter(key => key.startsWith("ytasks2.compose.")).map(key => key.slice("ytasks2.compose.".length, key.lastIndexOf(".")))));
   const [search, searchFor] = useState<string>();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -225,27 +218,29 @@ export function YTasksTwo({ dialog, alerts, onOpen }: BoardProps) {
     return page;
   }, [order]);
   const { data, error } = useRead<Page>(open ? { view: "board", doneMode: history ? "all" : "hide" } : null, version, poll, true, read);
-  const groups = groupTasks(data?.tasks ?? [], mode);
-  const names = new Set([...groups.keys(), ...created, ...local.map(d => d.project), ...(project === null ? [] : [project])]);
-  if (!names.size) names.add("");
   const query = search?.trim().toLowerCase();
-  const matches = (task: Job) => !query || [task.title, task.description, task.assignee.name, task.reporter.name, "№" + task.id,
+  const matches = (task: Job) => !query || [task.title, task.description, task.project, task.assignee.name, task.reporter.name, "№" + task.id,
     ...(task.questions ?? []).map(q => q.text)].some(s => s?.toLowerCase().includes(query));
-  const ctx = data && { page: data, alerts, onOpen, now, local, setLocal, refresh: () => bump(v => v + 1) };
+  const groups = groupTasks(data?.tasks.filter(matches) ?? [], mode, order);
+  const choices = new Map(data?.actors.filter(a => a.id !== "symcode_lite").map(a => [a.id, a.name]));
+  const names = new Map(choices);
+  for (const type of ["ordinary", "lite"] as const) {
+    for (const [key, rows] of groups[type]) names.set(key, rows[0].assignee.name);
+  }
+  for (const key of [...kept, category]) {
+    if (choices.has(key) && !groups.ordinary.has(key) && !query) groups.ordinary.set(key, []);
+  }
+  const ctx = data && { page: data, alerts, onOpen, now, refresh: () => bump(v => v + 1),
+    keep: (id: string) => keep(prev => prev.has(id) ? prev : new Set(prev).add(id)) };
   return <Dialog store={dialog} className="ytasks-two" backdrop={<div className="backdrop two-backdrop" />}>
     <header className="two-head">
       <DialogHeading render={<h2 />}><span>Y</span> YTasks 2</DialogHeading>
       <div className="two-filter"><Folder size={18} />
-        <select aria-label="Проект" value={project ?? "*"} onChange={e => select(e.target.value === "*" ? null : e.target.value)}>
-          <option value="*">Все проекты</option>
-          {[...new Set([...names, ...data?.projects ?? []])].map(p => <option key={p} value={p}>{p || "Без проекта"}</option>)}
+        <select aria-label="Категория" value={category} onChange={e => select(e.target.value)}>
+          <option value="">Все категории</option>
+          {Array.from(names, ([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
-        <button className="two-icon" title="Новый проект" aria-label="Новый проект" onClick={() => name(newName === undefined ? "" : undefined)}><Plus /></button>
       </div>
-      {newName !== undefined && <div className="two-line"><input placeholder="Название проекта" autoFocus value={newName} onChange={e => name(e.target.value)} />
-        <button className="two-icon" aria-label="Добавить проект" title="Добавить проект" disabled={!newName.trim()} onClick={() => {
-          create([...created, newName.trim()]); select(newName.trim()); name(undefined);
-        }}><Check /></button></div>}
       <button className="two-mode" onClick={() => setMode(mode === "issues" ? "all" : mode === "all" ? "none" : "issues")}>
         <Bot size={18} />Задачи агентов <span>{visibilityLabels[mode]}</span><ArrowLeftRight size={15} /></button>
       {search !== undefined && <input type="search" autoFocus value={search} aria-label="Поиск" placeholder="Поиск" onChange={e => searchFor(e.target.value)} />}
@@ -257,10 +252,25 @@ export function YTasksTwo({ dialog, alerts, onOpen }: BoardProps) {
     </header>
     {error && <div className="two-error" role="alert">{error}</div>}
     <div className="two-content">
-      <div className="two-columns"><div><Terminal />Исполнитель</div><div><UserRound />Постановщик <small>Я</small></div></div>
-      {ctx && [...names].map(p => <div key={p} hidden={project !== null && project !== p}>
-        <Project project={p} group={groups.get(p) ?? blank} ctx={ctx} matches={matches} />
-      </div>)}
+      {ctx && (["ordinary", "lite"] as const).map(type => {
+        const rows = Array.from(groups[type]).filter(([key]) => !category || key === category);
+        const shown = expanded.has(type);
+        return <section key={type} data-section={type}>
+          <button className="two-fold two-section" aria-expanded={shown} onClick={() => {
+            const next = new Set(expanded);
+            if (shown) next.delete(type); else next.add(type);
+            expand(next);
+          }}>
+            {shown ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
+            {type === "ordinary" ? "Codexes" : "Symcode Lite"}
+            <small>{rows.reduce((n, [, tasks]) => n + tasks.length, 0)}</small>
+          </button>
+          <div hidden={!shown}>{rows.map(([key, jobs]) =>
+            <Category key={key} id={key} name={names.get(key)!} jobs={jobs} ctx={ctx}
+              canCreate={type === "ordinary" && choices.has(key) && ctx.page.allowedActions.includes("create")} />
+          )}</div>
+        </section>;
+      })}
     </div>
   </Dialog>;
 }

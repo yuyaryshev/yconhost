@@ -1,3 +1,4 @@
+import { byAssignee, type BoardOrder } from "./ytasksBoard.js";
 import type { TaskActor, TaskBoard, TaskRow } from "../shared/ytasks.js";
 
 export type Condition = { kind: "time"; until: string } | { kind: "submitted"; taskId: number } | { kind: "free"; consoleId: string };
@@ -6,6 +7,7 @@ export type Question = {
   answer: { text: string; author: TaskActor; createdAt: string } | null; allowedActions: string[];
 };
 export type Job = TaskRow & {
+  titlePending?: boolean;
   origin?: "manual" | "voice" | "agent" | "system";
   startCondition?: Condition | null; startPending?: boolean;
   questions?: Question[]; deliveryPhase?: "queued" | "sending" | "failed" | null;
@@ -54,36 +56,23 @@ export function lanes(jobs: Job[], asking: Set<number>) {
   return rows;
 }
 
-export type Position = { key: string; slot: number };
-// Slots are visual coordinates only. No relationship or recipient is inferred from the left side.
-export function placeDrafts(left: Lane[], drafts: Position[]) {
-  const occupied = new Set<number>();
-  left.forEach(({ question, ask }, i) => { if (question || ask) occupied.add(i); });
-  const positions = new Map<string, number>();
-  let last = -1;
-  for (const { key, slot } of [...drafts].sort((a, b) => a.slot - b.slot)) {
-    let index = Math.max(last + 1, slot);
-    while (occupied.has(index)) index++;
-    occupied.add(index);
-    positions.set(key, index);
-    last = index;
-  }
-  const count = Math.max(3, left.length, last + 2);
-  const blanks = Array.from({ length: count }, (_, i) => i).filter(i => !occupied.has(i));
-  if (!blanks.length) blanks.push(count);
-  return { positions, blanks };
+// Only reviews get a second writing space. A question takes over that space
+// while it is open; text typed there is kept by review ID, never by row index.
+export function composerRows(left: Lane[]) {
+  const reviews = new Map<number, number>();
+  let primary = -1;
+  left.forEach(({ job, question, ask }, index) => {
+    if (question || ask) return;
+    if (job.status === "review") reviews.set(job.id, index);
+    else if (primary < 0) primary = index;
+  });
+  return { reviews, primary: primary < 0 ? left.length : primary };
 }
 
-export function groupTasks(tasks: Job[], mode: Visibility) {
-  const groups = new Map<string, { own: Job[]; agents: Job[]; drafts: Job[] }>();
-  for (const task of tasks) {
-    const project = task.project || "";
-    if (!groups.has(project)) groups.set(project, { own: [], agents: [], drafts: [] });
-    if (!visible(task, mode)) continue;
-    const group = groups.get(project)!;
-    if (isAgent(task)) group.agents.push(task);
-    else if (task.status === "draft" && task.type === "ordinary") group.drafts.push(task);
-    else group.own.push(task);
-  }
-  return groups;
+export function groupTasks(tasks: Job[], mode: Visibility, order?: BoardOrder) {
+  const rows = tasks.filter(task => visible(task, mode));
+  return {
+    ordinary: byAssignee(rows.filter(task => task.type === "ordinary"), order),
+    lite: byAssignee(rows.filter(task => task.type === "lite"), order)
+  };
 }
