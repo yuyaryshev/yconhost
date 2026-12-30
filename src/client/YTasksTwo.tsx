@@ -39,7 +39,7 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
   const watch = alerts.watches[job.id];
   const mode = watch?.mode ?? "off";
   const canAsk = job.allowedActions.includes("ask") && !job.acceptAt;
-  const until = job.acceptAt ? Math.max(0, Math.ceil((Date.parse(job.acceptAt) - now) / 1000)) : null;
+  const until = job.acceptAt ? Math.max(0, Math.ceil((Date.parse(job.acceptAt) - Date.now()) / 1000)) : null;
   const reason = job.deliveryReason || (job.deliveryFailure && (deliveryReasons[job.deliveryFailure.code] || job.deliveryFailure.code))
     || job.chatgpt?.detail;
   const wait = job.blockedBy;
@@ -138,11 +138,13 @@ function useStackAlignment(signature: string, collapsed: boolean) {
   useLayoutEffect(() => {
     const root = grid.current;
     if (!root || collapsed) return;
-    const [left, right] = Array.from(root.children, stack => Array.from(stack.children) as HTMLElement[]);
+    const [leftStack, rightStack] = Array.from(root.children);
+    const left = Array.from(leftStack.children) as HTMLElement[];
+    const right = Array.from(rightStack.children) as HTMLElement[];
     const measure = (el: HTMLElement) => ({ el, link: el.dataset.anchor, height: el.getBoundingClientRect().height });
     function align() {
       const tasks = left.map(measure), drafts = right.map(measure);
-      const layout = stackLayout(tasks, drafts, parseFloat(getComputedStyle(root!.firstElementChild!).rowGap));
+      const layout = stackLayout(tasks, drafts, parseFloat(getComputedStyle(leftStack).rowGap));
       for (const item of [...tasks, ...drafts]) {
         const pos = layout.get(item);
         item.el.style.setProperty("--offset", (pos?.margin ?? 0) + "px");
@@ -165,12 +167,18 @@ function Category({ id, name, jobs, ctx, canCreate }: {
   const drafts = jobs.filter(job => job.status === "draft" && job.type === "ordinary");
   const left = lanes(jobs.filter(job => !drafts.includes(job)), asking);
   const prefix = "ytasks2.compose." + id + ".";
+  // Storage enumeration order is unspecified. The original single-editor
+  // keys end in the task ID; additional editors have a sequence suffix.
+  const sequence = (key: string) => Number(key.slice(prefix.length).split(":")[1] ?? 0);
   const [continuations, setContinuations] = useState(() => new Map(Object.keys(sessionStorage)
     .filter(key => key.startsWith(prefix) && key !== prefix + "0")
+    .sort((a, b) => sequence(a) - sequence(b))
     .map(key => [key, Number(key.slice(prefix.length).split(":")[0])])));
   function follow(review: number) {
-    const key = prefix + review + ":" + crypto.randomUUID();
-    setContinuations(prev => new Map(prev).set(key, review));
+    setContinuations(prev => {
+      const next = 1 + Math.max(0, ...Array.from(prev.keys(), sequence));
+      return new Map(prev).set(prefix + review + ":" + next, review);
+    });
     ctx.rememberCategory(id, true);
   }
   function toggle(jobId: number, open: boolean) {
