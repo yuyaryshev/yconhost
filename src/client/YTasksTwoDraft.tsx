@@ -48,6 +48,23 @@ export function validCondition(value: Condition | null) {
 
 const descriptionLimit = 16384;
 
+// Chromium represents pasted lines as divs and uses a final BR or newline
+// as a caret placeholder. innerText would count the blank lines twice.
+function descriptionText(block: Element): string {
+  let text = "";
+  for (const node of Array.from(block.childNodes)) {
+    if (node instanceof HTMLDivElement) {
+      if (node.previousSibling) text += "\n";
+      text += descriptionText(node);
+    } else if (node instanceof HTMLBRElement) {
+      if (node.nextSibling && !(node.nextSibling instanceof HTMLDivElement)) text += "\n";
+    } else {
+      text += node.textContent;
+    }
+  }
+  return block.lastChild instanceof Text && text.endsWith("\n") ? text.slice(0, -1) : text;
+}
+
 // A textarea cannot wrap its lines around a floating toolbar. Keep the browser's
 // selection and undo stack intact while the board polls and the timer ticks.
 function Description({ value, editable, focus, change }: {
@@ -56,12 +73,12 @@ function Description({ value, editable, focus, change }: {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const field = ref.current!;
-    if (field.innerText !== value) field.textContent = value;
+    if (descriptionText(field) !== value) field.textContent = value.endsWith("\n") ? value + "\n" : value;
   }, [value]);
   useLayoutEffect(() => { if (focus) ref.current?.focus({ preventScroll: true }); }, [focus]);
   return <div ref={ref} className="two-description" role="textbox" aria-multiline="true" aria-label="Описание"
     aria-readonly={!editable} contentEditable={editable ? "plaintext-only" : false}
-    onInput={e => change(e.currentTarget.innerText)} />;
+    onInput={e => change(descriptionText(e.currentTarget))} />;
 }
 
 export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, actors, now, refresh, onOpen, keep, clear }: Props) {
@@ -206,6 +223,7 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
       title="Подтвердить сейчас" disabled={!canConfirm || busy || !valid} onClick={() => submit("confirm")}>
       <span style={{ "--progress": (task?.dispatchAt ? 100 : progress) + "%" } as React.CSSProperties} />
     </button>}
+    {review && sourceTitle && <button className="two-continuation" onClick={() => onOpen(review)}>Новые задачи в продолжение к {sourceTitle}</button>}
     <div className="two-draft-flow">
       <div className="two-tools">
         {!task && <button className="two-icon" title="Быстрое поручение" aria-label="Быстрое поручение" aria-pressed={quick} disabled={busy} onClick={() => setQuick(!quick)}><Zap /></button>}
@@ -215,7 +233,6 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
         {allowed("cancel") && <button className="two-icon" title="Удалить черновик" aria-label="Удалить черновик" disabled={busy} onClick={() => submit("cancel")}><X /></button>}
         {canConfirm && <button className="two-icon two-send" disabled={busy || !valid} title="Отправить" aria-label="Отправить задачу" onClick={() => submit("confirm")}><Send /></button>}
       </div>
-      {review && sourceTitle && <button className="two-continuation" onClick={() => onOpen(review)}>Новые задачи в продолжение к {sourceTitle}</button>}
       {task?.title && !task.titlePending && <strong>{task.title}</strong>}
       <Description value={value.description} editable={editable} focus={opened} change={description => change({ description })} />
     </div>
