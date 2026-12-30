@@ -78,7 +78,9 @@ it.each([true, false])("keeps fresh-project evidence private and one-shot on own
   const session = { snapshot: vi.fn(), write: vi.fn() };
   const row = f.manager.start(body.consoleId);
   const screen = prompt(projectDir, row.runId!);
-  session.snapshot.mockResolvedValue(screen);
+  session.snapshot.mockResolvedValueOnce({ ...screen, output: [
+    ">_ OpenAI Codex (v0.177.4+ycodex.e783d55)", "loading", "Resuming session…", "› Ask Codex to do anything", "? for shortcuts"
+  ].join("\r\n") }).mockResolvedValue(screen);
   const terminal = Object.assign(f.factory.sessions[0], session);
   const launch = arm.mock.calls[0][1];
   await confirmLaunchFolder(launch, row, terminal, () => true, () => true, undefined, async () => true);

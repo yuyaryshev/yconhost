@@ -863,6 +863,12 @@ export class ConsoleManager {
     return this.createManaged(request, true);
   }
 
+  startForTask(id: string): ConsoleRecord {
+    // Only the current assignment may authorize Enter on an automatic wake.
+    this.requireConsole(id).firstLaunch = undefined;
+    return this.start(id);
+  }
+
   start(id: string, agentLaunch = false): ConsoleRecord {
     const old = this.requireConsole(id, true);
     if (old.record.runtimeAgent && !agentLaunch) throw new Error("Use runtime_start/runtime_input to start a new LLM turn");

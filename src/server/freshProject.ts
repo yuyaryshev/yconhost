@@ -73,6 +73,8 @@ export async function folderPrompt(screen: TerminalScreen, cwd: string) {
     const buffer = terminal.buffer.active;
     const lines = Array.from({ length: screen.rows }, (_, y) =>
       buffer.getLine(buffer.baseY + y)?.translateToString(true).trim() ?? "").filter(Boolean);
+    // YCodex paints the composer while resume is still loading, before Folder access.
+    if (lines[0]?.startsWith(">_ OpenAI Codex (") && lines[1] === "loading" && lines[2] === "Resuming session…") return "pending";
     if (lines[0] !== "Folder access") return lines.some(line => line.startsWith("›")) ? "other" : "pending";
     if (lines[1] !== cwd) return "other";
     const warning = "Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. " +

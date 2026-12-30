@@ -190,6 +190,17 @@ it("reserves before an uncertain Enter and never confirms again on reconnect", a
   expect(f.session.writes).toEqual(["\r"]);
 });
 
+it("does not start an independent fresh-folder watcher on a task wake", async () => {
+  const f = fixture();
+  const row = f.manager.list().find(r => r.id === id)!;
+  f.manager.expectFreshFolder(id, { cwd: row.cwd, guid: sessionId, command: row.command, unchanged: () => true });
+  const confirm = vi.spyOn(f.manager, "confirmFolder");
+  f.state.status = "Working";
+  await f.step();
+  expect(f.factory.sessions).toHaveLength(1);
+  expect(confirm).not.toHaveBeenCalled();
+});
+
 it("reports a folder prompt without submitting it", async () => {
   const f = fixture();
   f.manager.start(id);

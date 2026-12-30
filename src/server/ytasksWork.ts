@@ -152,7 +152,7 @@ export class YTasksWork {
     if (await this.manager.hasTaskDeliveryRun(row.id, nativeId)) return;
     if (claudeResume(row.command) && !this.claude.absent(nativeId)) return;
     if (!this.eligible(row, item.sessionId, nativeId) || liveConsole(row) || this.now() - this.lastSnapshot > 10_000) return;
-    const started = this.manager.start(row.id);
+    const started = this.manager.startForTask(row.id);
     if (!started.runId || !liveConsole(started)) { this.consumed.add(key); this.save(); return; }
     const lease: Lease = { consoleId: row.id, sessionId: item.sessionId, nativeId, runId: started.runId,
       deliveryId: item.deliveryId, lastInputAt: started.lastInputAt };
