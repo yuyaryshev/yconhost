@@ -8,6 +8,7 @@ import { compactCardHash, extractCardsFromText, mergeCards } from "./cardExtract
 import { resolveConsoleBackground } from "../shared/colors.js";
 import { matchesTag, normalizeTags } from "../shared/consoleTags.js";
 import { codexComposer, writeConsoleText, type ConsoleWriteResult } from "./consoleInput.js";
+import { confirmFreshFolder, type FirstLaunch } from "./freshProject.js";
 import type { FolderInfo, FolderItem, FolderCapabilities } from "./folderTypes.js";
 import type { LogStore } from "./logStore.js";
 import type { ConsoleStore } from "./consoleStore.js";
@@ -24,6 +25,7 @@ function hasCodexCommand(record: ConsoleRecord) {
 }
 
 interface ManagedConsole {
+  firstLaunch?: FirstLaunch;
   activeLaunch?: string;
   record: ConsoleRecord;
   session?: TerminalSession;
@@ -372,8 +374,14 @@ export class ConsoleManager {
     return item.record;
   }
 
+  expectFreshFolder(id: string, launch: FirstLaunch) {
+    const item = this.requireConsole(id);
+    if (!item.session && !item.record.lastStartedAt) item.firstLaunch = launch;
+  }
+
   private createManaged(request: ConsoleCreateRequest, startProcess: boolean, save = true): ConsoleRecord {
     const id = request.id ?? crypto.randomUUID();
+    const firstLaunch = this.consoles.get(id)?.firstLaunch;
     const cwd = path.resolve(request.cwd ?? process.cwd());
     const shell = request.shell ?? this.settings.defaultShell;
     const args = request.args ?? (request.command ? commandArgs(shell, request.command) : []);
@@ -454,6 +462,14 @@ export class ConsoleManager {
         record.status = session.onReady ? "starting" : "running";
         record.lastStartedAt = new Date().toISOString();
         this.persist();
+        if (firstLaunch) {
+          let interrupted = false;
+          const detach = this.onIntervention(target => { if (target === id) interrupted = true; });
+          void confirmFreshFolder(firstLaunch, record, session, () =>
+            !interrupted && !this.disposed && this.runtimeAvailable() && !this.inputOperations.has(id) &&
+            this.consoles.get(id) === managed && managed.session === session
+          ).catch(() => console.warn("[ytasks] folder confirmation uncertain; no retry", id)).finally(detach);
+        }
 
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown terminal spawn error";

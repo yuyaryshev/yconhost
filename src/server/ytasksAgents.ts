@@ -6,6 +6,7 @@ import { runProvider } from "./agentProviders.js";
 import type { ConsoleManager } from "./consoleManager.js";
 import type { FolderService } from "./folderService.js";
 import { defaultPinnedText } from "./folders/codexes.mjs";
+import { freshDirectory } from "./freshProject.js";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const unsafe = /[\x00-\x1f"&|<>%!^]|```/;
@@ -19,7 +20,7 @@ export class AgentCreationError extends Error {
 function parse(input: Record<string, unknown>) {
   const invalid = (field: string): never => { throw new AgentCreationError(400, "INVALID_ARGUMENT", "Missing or invalid " + field); };
   if (!input || typeof input !== "object" || Array.isArray(input)) return invalid("body");
-  const fields = ["requestId", "name", "description", "cli", "workDir", "projectDir", "persistent", "color", "model", "effort"];
+  const fields = ["requestId", "name", "description", "cli", "workDir", "projectDir", "persistent", "color", "model", "effort", "freshProject"];
   if (Object.keys(input).some(k => !fields.includes(k))) return invalid("field");
   const { requestId, cli, persistent = false, color, model, effort } = input;
   if (typeof requestId !== "string" || !/^[\w.:-]{1,128}$/.test(requestId)) return invalid("requestId");
@@ -74,7 +75,7 @@ export function agentCreator(manager: ConsoleManager, folders: FolderService, pr
   const names = new Set<string>();
   const conflict = (message: string) => new AgentCreationError(409, "CONFLICT", message);
 
-  async function register(agent: Agent, hash: string): Promise<Result> {
+  async function register(agent: Agent, hash: string, proof: unknown): Promise<Result> {
     const file = path.join(directory, digest(agent.requestId) + ".json");
     const saved = readAgentJson<Receipt | null>(file, null);
     if (saved && saved.hash !== hash) throw conflict("requestId was already used for other parameters");
@@ -97,6 +98,7 @@ export function agentCreator(manager: ConsoleManager, folders: FolderService, pr
       const existing = () => manager.list(folder).find(r => r.name.toLowerCase() === name);
       const previous = existing();
       if (previous && (!saved?.guid || previous.sourceKey !== saved.guid)) throw conflict("Agent name already exists in " + folder);
+      const unchanged = !saved && agent.cli === "ycodex" ? await freshDirectory(proof, agent.workDir, agent.projectDir) : undefined;
       let guid = saved?.guid;
       if (!guid) {
         // Record the uncertain window before spawning. A retry after a crash must not launch again.
@@ -128,6 +130,10 @@ export function agentCreator(manager: ConsoleManager, folders: FolderService, pr
           row.persistent !== agent.persistent) throw conflict("Registration did not match the verified session");
       const result = { guid, folder, consoleId: row.id, persistent: agent.persistent };
       writeAgentJson(file, { hash, result });
+      const expected = agent.persistent ? `cd /d "${agent.workDir}" & ${command}` : command;
+      if (unchanged?.() && row.command === expected && !previous) {
+        manager.expectFreshFolder(row.id, { cwd: agent.workDir, guid, command: expected, unchanged });
+      }
       return result;
     } finally { names.delete(key); }
   }
@@ -138,7 +144,8 @@ export function agentCreator(manager: ConsoleManager, folders: FolderService, pr
     const active = pending.get(agent.requestId);
     if (active && active.hash !== hash) throw conflict("requestId is in use");
     if (active) return active.result;
-    const result = register(agent, hash);
+    // Provenance is first-attempt evidence, never part of the retry identity.
+    const result = register(agent, hash, body.freshProject);
     pending.set(agent.requestId, { hash, result });
     try { return await result; } finally { pending.delete(agent.requestId); }
   };

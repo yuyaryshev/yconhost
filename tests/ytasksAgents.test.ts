@@ -13,6 +13,7 @@ import { LogStore } from "../src/server/logStore.js";
 import { loadSettings } from "../src/server/settings.js";
 import { FakeTerminalFactory } from "../src/server/terminal.js";
 import { agentCreator } from "../src/server/ytasksAgents.js";
+import { confirmFreshFolder, folderPrompt, freshDirectory } from "../src/server/freshProject.js";
 import { workSession } from "../src/server/ytasksWork.js";
 import type { runProvider } from "../src/server/agentProviders.js";
 
@@ -49,6 +50,79 @@ async function fixture() {
   const send = (fields = {}, token = "owner-test") => request(app).post("/api/ytasks/agents").set("Authorization", "Bearer " + token).send({ ...body, ...fields });
   return { app, send, body, provider, manager, folders, factory, contextsPath, store };
 }
+
+function emptyClone(dir: string) {
+  for (const name of ["objects/info", "objects/pack", "refs/heads", "refs/tags"]) {
+    fs.mkdirSync(path.join(dir, ".git", name), { recursive: true });
+  }
+  fs.writeFileSync(path.join(dir, ".git/HEAD"), "ref: refs/heads/main\n");
+  fs.writeFileSync(path.join(dir, ".git/config"), '[core]\nrepositoryformatversion = 0\n[remote "origin"]\nurl = https://github.com/fixture/trust.git\n');
+  const { dev, ino, birthtimeNs } = fs.lstatSync(dir, { bigint: true });
+  return { path: dir, dev: String(dev), ino: String(ino), birthtimeNs: String(birthtimeNs) };
+}
+
+function prompt(cwd: string, runId: string) {
+  const output = ["Folder access", cwd, "", "Trust this folder? Codex can read, edit, and run files here, subject to your permission settings.",
+    "Folder settings can run code automatically, even without a model request. Continue only if you trust these files.",
+    "Your trust decision will be saved.", "› 1. Trust and continue", "2. Back to Agent Command Center", "enter continue · esc back · ctrl+c quit"].join("\r\n");
+  return { cols: 175, rows: 36, runId, output };
+}
+
+it.each([true, false])("keeps fresh-project evidence private and one-shot on owner registration (persistent %s)", async persistent => {
+  const f = await fixture();
+  const arm = vi.spyOn(f.manager, "expectFreshFolder");
+  const projectDir = f.body.workDir;
+  const freshProject = emptyClone(projectDir);
+  const opts = { persistent, projectDir };
+  await f.send({ ...opts, freshProject }, "not-owner").expect(401);
+  const { body } = await f.send({ ...opts, freshProject }).expect(200);
+  expect(arm).toHaveBeenCalledTimes(1);
+  expect((await f.send(opts).expect(200)).body).toEqual(body);
+  expect(arm).toHaveBeenCalledTimes(1);
+  expect(f.provider).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(f.manager.list())).not.toContain("birthtimeNs");
+  const session = { snapshot: vi.fn(), write: vi.fn() };
+  const row = f.manager.start(body.consoleId);
+  const screen = prompt(projectDir, row.runId!);
+  session.snapshot.mockResolvedValue(screen);
+  const terminal = Object.assign(f.factory.sessions[0], session);
+  const launch = arm.mock.calls[0][1];
+  await confirmFreshFolder(launch, row, terminal, () => true, async () => true);
+  expect(session.write.mock.calls).toEqual([["\r"]]);
+  session.write.mockClear();
+  await confirmFreshFolder(launch, row, terminal, () => true, async () => false);
+  await confirmFreshFolder(launch, row, terminal, () => true, async () => { row.runId = crypto.randomUUID(); return true; });
+  expect(session.write).not.toHaveBeenCalled();
+  expect(await folderPrompt(screen, projectDir + "-other")).toBe("other");
+  expect(await folderPrompt({ ...screen, output: "› user text\r\n" + screen.output }, projectDir)).toBe("other");
+  expect(await folderPrompt({ ...screen, output: screen.output.replace("› 1.", "1.") }, projectDir)).toBe("other");
+});
+
+it("does not grant trust on retry, changed tree, different origin, config hook or bad identity", async () => {
+  const f = await fixture();
+  const arm = vi.spyOn(f.manager, "expectFreshFolder");
+  const projectDir = f.body.workDir;
+  const freshProject = emptyClone(projectDir);
+  const initial = await f.send({ projectDir }).expect(200);
+  expect((await f.send({ projectDir, freshProject }).expect(200)).body).toEqual(initial.body);
+  expect(arm).not.toHaveBeenCalled();
+  for (const change of [{ dev: "0" }, { ino: "0" }, { birthtimeNs: "0" }, { path: projectDir + "-other" }]) {
+    expect(await freshDirectory({ ...freshProject, ...change }, projectDir, projectDir)).toBeUndefined();
+  }
+  expect(await freshDirectory(freshProject, projectDir, f.body.projectDir)).toBeUndefined();
+  const check = await freshDirectory(freshProject, projectDir, projectDir);
+  expect(check?.()).toBe(true);
+  const config = path.join(projectDir, ".git/config");
+  fs.appendFileSync(config, '[core]\nhooksPath = other\n');
+  expect(check?.()).toBe(false);
+  expect(await freshDirectory(freshProject, projectDir, projectDir)).toBeUndefined();
+  fs.writeFileSync(config, '[remote "origin"]\nurl = https://github.com/fixture/test.git\n');
+  expect(check?.()).toBe(false);
+  const clean = await freshDirectory(freshProject, projectDir, projectDir);
+  fs.mkdirSync(path.join(projectDir, ".codex"));
+  expect(clean?.()).toBe(false);
+  expect(await freshDirectory(freshProject, projectDir, projectDir)).toBeUndefined();
+});
 
 it("requires the server owner token and rejects unsupported input before invoking any provider", async () => {
   const f = await fixture();
