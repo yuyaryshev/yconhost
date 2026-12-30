@@ -60,17 +60,19 @@ export type StackItem = { height: number; link?: string };
 
 // Keep the left stack packed. Insert each dispatched draft at the closest
 // available row boundary, without reordering any of the existing tasks.
-export function placeDispatched(ids: number[], left: { id: number; top: number; height: number }[],
-  moved: { id: number; top: number }[]) {
+type CardPosition = { id: number; top: number; height: number };
+export function placeDispatched(ids: number[], left: CardPosition[], moved: CardPosition[]) {
   if (!moved.length || !left.length) return ids;
   const moving = new Set(moved.map(item => item.id));
   const result = ids.filter(id => !moving.has(id));
   let previous = -1;
+  let insertedHeight = 0;
   for (const item of [...moved].sort((a, b) => a.top - b.top)) {
-    const before = left.find(row => row.top + row.height / 2 > item.top);
+    const before = left.find(row => row.top + insertedHeight + row.height / 2 > item.top);
     const index = before ? result.indexOf(before.id) : result.indexOf(left[left.length - 1].id) + 1;
     previous = Math.max(previous + 1, index);
     result.splice(previous, 0, item.id);
+    insertedHeight += item.height;
   }
   return result;
 }

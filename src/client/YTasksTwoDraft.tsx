@@ -220,10 +220,13 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
   }
   const canConfirm = allowed("confirm") && !task?.dispatchAt;
   const timerTitle = active ? "Сбросить таймер на 3 минуты" : paused ? "Возобновить таймер на 3 минуты" : "Запустить таймер на 3 минуты";
-  return <article className="two-card two-draft" data-draft={task?.id ?? "new"} data-review={review} data-timed={timed} data-dispatch-at={task?.dispatchAt}>
+  return <article className="two-card two-draft" tabIndex={-1} data-draft={task?.id ?? "new"} data-review={review} data-timed={timed} data-dispatch-at={task?.dispatchAt}>
     {paused && <span className="two-arrow two-paused" role="img" aria-label="Автоподтверждение на паузе" title="Автоподтверждение на паузе"><Pause fill="currentColor" /></span>}
     {timed && <button type="button" className="two-arrow" aria-label={"Подтвердить задачу №" + task?.id}
-      title="Подтвердить сейчас" disabled={!canConfirm || busy || !valid} onClick={() => submit("confirm")}>
+      title="Подтвердить сейчас" disabled={!canConfirm || busy || !valid} onClick={event => {
+        event.currentTarget.closest("article")?.focus({ preventScroll: true });
+        void submit("confirm");
+      }}>
       <span style={{ "--progress": (task?.dispatchAt ? 100 : progress) + "%" } as React.CSSProperties} />
     </button>}
     {review && sourceTitle && <button className="two-continuation" onClick={() => onOpen(review)}>Новые задачи в продолжение к {sourceTitle}</button>}

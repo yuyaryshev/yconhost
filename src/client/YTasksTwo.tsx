@@ -42,6 +42,7 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
   const watch = alerts.watches[job.id];
   const mode = watch?.mode ?? "off";
   const canAsk = job.allowedActions.includes("ask") && !job.acceptAt;
+  const review = job.status === "review";
   const remaining = job.acceptAt ? Math.max(0, Math.min(acceptanceDelay, Date.parse(job.acceptAt) - now)) : null;
   const undo = review ? "Отменить приёмку" : "Отменить закрытие";
   const deadline = job.acceptAt ? new Date(job.acceptAt).toLocaleString("ru") : "";
@@ -52,7 +53,6 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
     : wait?.reason === "Time" ? conditionText({ kind: "time", until: wait.until }, page.actors)
     : wait?.reason === "AnotherTask" ? "Зависит от №" + wait.dependsOn : undefined;
   const answer = job.questions?.filter(q => q.author.id === "owner" && q.answer).at(-1);
-  const review = job.status === "review";
   const [schedule, configure] = useState<Job["startCondition"]>();
   const canSchedule = job.status === "queued" && job.allowedActions.includes("setStartCondition");
   async function acceptJob() {
@@ -291,7 +291,9 @@ function transferDrafts(root: HTMLElement, page: Page, order: BoardOrder) {
     const left = Array.from(section.querySelectorAll<HTMLElement>("[data-task]"), el => ({
       id: Number(el.dataset.task), top: el.getBoundingClientRect().top, height: el.offsetHeight
     })).filter(row => active.has(row.id));
-    ids = placeDispatched(ids ?? [...order.ids], left, moved.map(el => ({ id: Number(el.dataset.draft), top: el.getBoundingClientRect().top })));
+    ids = placeDispatched(ids ?? [...order.ids], left, moved.map(el => ({
+      id: Number(el.dataset.draft), top: el.getBoundingClientRect().top, height: el.offsetHeight
+    })));
   }
   if (!ids) return;
   const rank = new Map(ids.map((id, i) => [id, i]));
@@ -327,7 +329,8 @@ export function YTasksTwo({ dialog, alerts, onOpen, consoles, onConsole }: Board
   const order = useMemo(() => new BoardOrder(), [open]);
   const read = React.useCallback(async (body: Record<string, unknown>, signal: AbortSignal) => {
     const ids = [...order.ids];
-    const part = (offset: number) => invoke<Page>("read", { ...body, orderIds: ids, offset, limit: 200 }, signal);
+    const part = (offset: number) => invoke<Page>("read", { ...body, orderIds: ids, offset, limit: 200 },
+      AbortSignal.any([signal, AbortSignal.timeout(8000)]));
     const page = await part(0);
     for (let offset = page.limit; offset < page.total; offset += page.limit) {
       const next = await part(offset);
@@ -353,6 +356,8 @@ export function YTasksTwo({ dialog, alerts, onOpen, consoles, onConsole }: Board
     return receipt && newerReceipt(receipt, row) ? receipt : row;
   }).filter(matches) ?? [], mode, order);
   const choices = new Map(data?.actors.filter(a => a.id !== "symcode_lite").map(a => [a.id, a.name]));
+  const available = new Set(consoles.map(c => c.id));
+  const links = new Map(data?.actors.filter(a => a.consoleId && available.has(a.consoleId)).map(a => [a.id, a.consoleId!]));
   const names = new Map(choices);
   for (const type of ["ordinary", "lite"] as const) {
     for (const [key, rows] of groups[type]) names.set(key, rows[0].assignee.name);
@@ -390,7 +395,7 @@ export function YTasksTwo({ dialog, alerts, onOpen, consoles, onConsole }: Board
       {search !== undefined && <input type="search" autoFocus value={search} aria-label="Поиск" placeholder="Поиск" onChange={e => searchFor(e.target.value)} />}
       <button className="two-icon" title="Поиск задач" aria-label="Поиск задач" aria-pressed={search !== undefined}
         onClick={() => searchFor(search === undefined ? "" : undefined)}><Search /></button>
-      <button className="two-icon two-history" title={doneLabel(history) + ". Показать: " + doneLabel(nextMode(history)).split(": ")[1]}
+      <button className="two-icon two-history" title={doneLabel(history) + ". Далее: " + doneLabel(nextMode(history))}
         aria-label={doneLabel(history)} aria-pressed={history !== "hide"} onClick={() => setHistory(nextMode(history))}>
         <History />{history === "recent" ? "10 мин" : history === "all" ? "Все" : null}</button>
       <DialogDismiss className="two-icon" aria-label="Закрыть доску" title="Закрыть доску"><X /></DialogDismiss>
@@ -412,7 +417,7 @@ export function YTasksTwo({ dialog, alerts, onOpen, consoles, onConsole }: Board
           </button>
           <div hidden={!shown}>{rows.map(([key, jobs]) =>
             <Category key={key} id={key} name={names.get(key)!} jobs={jobs} ctx={ctx}
-              consoleId={consoles.find(c => c.id === (jobs[0]?.assignee ?? data?.actors.find(a => a.id === key))?.consoleId)?.id}
+              consoleId={links.get(jobs[0]?.assignee.id ?? key)}
               compose={compose === key ? () => setCompose("") : undefined}
               canCreate={type === "ordinary" && choices.has(key) && ctx.page.allowedActions.includes("create")} />
           )}</div>

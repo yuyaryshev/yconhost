@@ -32,10 +32,12 @@ it("fits drafts before a link, defers a tall draft, and aligns the next question
 it("moves confirmed drafts across at the nearest left row without moving existing tasks relative to one another", () => {
   const left = [{ id: 1, top: 20, height: 90 }, { id: 2, top: 120, height: 160 }];
   const ids = [1, 9, 2, 3, 4, 5];
-  expect(placeDispatched(ids, left, [{ id: 3, top: 110 }])).toEqual([1, 9, 3, 2, 4, 5]);
-  expect(placeDispatched(ids, left, [{ id: 3, top: 260 }, { id: 4, top: 18 }, { id: 5, top: 225 }]))
+  const card = (id: number, top: number) => ({ id, top, height: 95 });
+  expect(placeDispatched(ids, left, [card(3, 110)])).toEqual([1, 9, 3, 2, 4, 5]);
+  expect(placeDispatched(ids, left, [card(5, 215), card(3, 110)])).toEqual([1, 9, 3, 5, 2, 4]);
+  expect(placeDispatched(ids, left, [card(3, 465), card(4, 18), card(5, 350)]))
     .toEqual([4, 1, 9, 2, 5, 3]);
-  expect(placeDispatched(ids, [], [{ id: 5, top: 0 }])).toEqual(ids);
+  expect(placeDispatched(ids, [], [card(5, 0)])).toEqual(ids);
 });
 
 it("uses the same assignee groups as the classic board, including separate Lite modules", () => {
