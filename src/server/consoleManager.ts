@@ -28,6 +28,7 @@ interface ManagedConsole {
   firstLaunch?: FirstLaunch;
   intervenedRunId?: string;
   activeLaunch?: string;
+  taskArgs?: string[];
   record: ConsoleRecord;
   session?: TerminalSession;
   mirror?: HeadlessTerminal;
@@ -131,8 +132,11 @@ export class ConsoleManager {
       if (item.record.readonly) continue;
       if (run.status !== "exited") this.bindSession(item, this.terminalFactory.attach(run));
       this.applyRuntimeState(item, run);
-      item.activeLaunch = run.launch;
-      item.record.pendingRestart = run.status !== "exited" && run.launch !== JSON.stringify([item.record.command, item.record.cwd, item.record.shell, item.record.args]);
+      const def = run.definition;
+      item.taskArgs = def.taskArgs;
+      // A task-scoped model flag changes the process, not the folder definition.
+      item.activeLaunch = def.taskArgs ? JSON.stringify([def.command, def.cwd, def.shell, def.args]) : run.launch;
+      item.record.pendingRestart = run.status !== "exited" && item.activeLaunch !== JSON.stringify([item.record.command, item.record.cwd, item.record.shell, item.record.args]);
       item.tail = this.logs.read(item.record.id).slice(-this.settings.log.scrollbackBytes);
       this.refreshCards(item);
       this.emit(item.record.id, "", { resync: true });
@@ -417,7 +421,7 @@ export class ConsoleManager {
     return confirmed;
   }
 
-  private createManaged(request: ConsoleCreateRequest, startProcess: boolean, save = true): ConsoleRecord {
+  private createManaged(request: ConsoleCreateRequest, startProcess: boolean, save = true, taskArgs?: string[]): ConsoleRecord {
     const id = request.id ?? crypto.randomUUID();
     const firstLaunch = this.consoles.get(id)?.firstLaunch;
     const cwd = path.resolve(request.cwd ?? process.cwd());
@@ -480,9 +484,11 @@ export class ConsoleManager {
 
     if (startProcess) {
       try {
-        const session = this.terminalFactory.spawn(shell, args, {
+        managed.taskArgs = taskArgs;
+        const definition = { ...this.requestFromRecord(record, true), taskArgs };
+        const session = this.terminalFactory.spawn(shell, taskArgs ?? args, {
           consoleId: id,
-          definition: this.requestFromRecord(record, true),
+          definition,
           cwd,
           env: process.env,
           cols: this.settings.terminal.cols,
@@ -852,7 +858,21 @@ export class ConsoleManager {
     this.persist();
   }
 
-  restart(id: string): ConsoleRecord {
+  canRestartForTask(record: ConsoleRecord) {
+    const item = this.consoles.get(record.id);
+    return !this.disposed && this.runtimeAvailable() && item?.record === record && !!item.session &&
+      !this.inputOperations.has(record.id) && record.runtimeConnected !== false &&
+      (record.status === "running" || record.status === "ready") && !!record.runId && !!record.pid;
+  }
+
+  restartForTask(record: ConsoleRecord, command?: string) {
+    if (!this.canRestartForTask(record)) throw Error("Console is no longer available");
+    const item = this.requireConsole(record.id, true);
+    item.firstLaunch = undefined;
+    return this.restart(record.id, command ? commandArgs(record.shell, command) : item.taskArgs);
+  }
+
+  restart(id: string, taskArgs?: string[]): ConsoleRecord {
     const old = this.requireConsole(id, true);
     if (old.record.runtimeAgent) throw new Error("Use runtime_start/runtime_input to start a new LLM turn");
     this.touchAccess(old);
@@ -860,7 +880,7 @@ export class ConsoleManager {
     old.session?.kill();
     if (old.cardRefreshTimer) clearTimeout(old.cardRefreshTimer);
     old.mirror?.dispose();
-    return this.createManaged(request, true);
+    return this.createManaged(request, true, true, taskArgs);
   }
 
   startForTask(id: string): ConsoleRecord {

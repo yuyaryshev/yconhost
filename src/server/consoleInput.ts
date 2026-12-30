@@ -15,6 +15,7 @@ export interface ConsoleWriteResult {
 export interface ComposerScreen {
   folderAccess?: boolean;
   status?: string;
+  model?: string;
   sessionId?: string;
   ready: boolean;
   empty: boolean;
@@ -47,6 +48,7 @@ export async function codexComposer(screen: TerminalScreen): Promise<ComposerScr
       ? screen.rows : screen.rows - 1;
     const statusLine = footer < 0 ? "" : lines.slice(footer, statusEnd).map(line => line.trim()).join("");
     const status = runStatus.exec(statusLine)?.[1].toLowerCase();
+    const model = statusLine.split("\u00b7", 1)[0].trim().replace(/\s+(?:minimal|low|medium|high|xhigh|none)$/i, "");
     const sessionId = /([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\s*\u00b7\s*[^\u00b7]+$/i.exec(statusLine)?.[1];
     const end = status || sessionId ? footer - 2 : screen.rows - 3;
     const ready = terminal.modes.bracketedPasteMode && prompt >= 0 && prompt <= end && end - prompt <= 12
@@ -71,7 +73,7 @@ export async function codexComposer(screen: TerminalScreen): Promise<ComposerScr
     const queueStart = history.lastIndexOf("Queued follow-up inputs");
     const cursor = { row: buffer.cursorY - prompt, column: buffer.cursorX - 2 };
     return { ready, empty: !hasText && cursor.column <= 0 && cursor.row === 0, draft: content.join("\n").trim(), lines: content, cursor,
-      history, queue: queueStart < 0 ? "" : history.slice(queueStart), status, sessionId };
+      history, queue: queueStart < 0 ? "" : history.slice(queueStart), status, sessionId, model };
   } finally { terminal.dispose(); }
 }
 

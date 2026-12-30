@@ -14,7 +14,7 @@ export function runtimeTokenPath(dataDir: string): string { return path.join(dat
 export interface RuntimeRun {
   consoleId: string;
   runId: string;
-  definition: ConsoleCreateRequest;
+  definition: ConsoleCreateRequest & { taskArgs?: string[] };
   launch: string;
   pid?: number;
   status: "starting" | "running" | "exited";

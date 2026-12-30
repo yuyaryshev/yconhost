@@ -11,6 +11,7 @@ import { migrateBuiltinFolders } from "./folderMigration.js";
 import { RuntimeClient } from "./runtimeClient.js";
 import { configuredProxy } from "./ytasksProxy.js";
 import { YTasksWork } from "./ytasksWork.js";
+import { YTasksTechnical } from "./ytasksTechnical.js";
 import { ChatWork } from "./chatgptWork.js";
 
 async function main(): Promise<void> {
@@ -58,7 +59,7 @@ async function main(): Promise<void> {
   process.off("message", stopBeforeReady);
   process.on("message", (message) => { if (message === "shutdown") shutdown(); });
 
-  work?.start();
+  if (work && tasks) work.start(new YTasksTechnical(manager, app.locals.control, tasks));
   chat?.start();
   console.log(`yconhost listening on http://${settings.host}:${settings.port}`);
 }

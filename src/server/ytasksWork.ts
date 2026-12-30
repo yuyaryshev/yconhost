@@ -10,6 +10,7 @@ import { ycodexHome } from "./folders/ycodexLaunch.mjs";
 import { liveConsole, resumeTarget, temporaryTaskAgent } from "./taskDelivery.js";
 import type { ConsoleRecord } from "./types.js";
 import { ytasksRequest, type YTasksProxyConfig } from "./ytasksProxy.js";
+import type { YTasksTechnical } from "./ytasksTechnical.js";
 
 const hour = 60 * 60 * 1000;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -438,6 +439,15 @@ export class YTasksWork {
         try { await this.reconcile(lease, work.get(lease.consoleId)); }
         catch { console.warn("[ytasks] check failed, not closing", lease.consoleId); }
       }));
+      await this.technical?.poll(this.leases, (old, next) => {
+        const lease = this.leases.get(old.id);
+        if (lease && lease.runId === old.runId && next.runId) {
+          lease.runId = next.runId;
+          lease.lastInputAt = next.lastInputAt;
+          this.save();
+          this.banner(lease);
+        }
+      });
     } catch (error) {
       if (!this.failed) console.warn("[ytasks] polling suspended", (error as Error).message);
       this.failed = true;
@@ -449,12 +459,16 @@ export class YTasksWork {
     } finally { this.polling = false; }
   }
 
-  start() {
+  private technical?: YTasksTechnical;
+
+  start(technical?: YTasksTechnical) {
+    this.technical = technical;
     this.timer = setInterval(() => void this.poll().catch(() => console.error("[ytasks] journal unavailable")), 5000);
     this.timer.unref();
   }
   dispose() {
     this.stopped = true;
+    this.technical?.dispose();
     clearInterval(this.timer);
     for (const finish of this.verifying.values()) finish();
     this.detach();
