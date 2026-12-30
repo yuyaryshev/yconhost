@@ -659,6 +659,7 @@ export class ConsoleManager {
 
   async writeText(id: string, data: string, waitForUserConfirmation: boolean, automation?: {
     sessionId: string;
+    claudeIdle?: () => boolean;
     check: () => void;
     beforeFirstWrite?: () => void;
     beforeConfirmation?: () => Promise<void>;
@@ -679,6 +680,7 @@ export class ConsoleManager {
     try {
       let firstWrite = true;
       return await writeConsoleText({ data, waitForUserConfirmation, runId, automaticSessionId: automation?.sessionId,
+        claudeIdle: automation?.claudeIdle,
         beforeConfirmation: automation?.beforeConfirmation,
         codex: !item.record.runtimeAgent && hasCodexCommand(item.record),
         read: async () => { assertCurrent(); const screen = await this.terminalScreen(id); assertCurrent(); return screen; },

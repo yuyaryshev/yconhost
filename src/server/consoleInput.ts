@@ -1,4 +1,5 @@
 import headless from "@xterm/headless";
+import { claudeComposer } from "./claudeOccupancy.js";
 import type { TerminalScreen } from "./runtimeProtocol.js";
 
 export interface ConsoleWriteResult {
@@ -89,8 +90,9 @@ export function matchesDraft(draft: string, text: string): boolean {
     || shown === `${characters[0]}[Pasted Content ${characters.length - 1} chars]`);
 }
 
-function showsUserMessage(history: string, text: string): boolean {
-  return history.split(/(?:^|\n)\s*\u203a /u).slice(1).some(block => {
+function showsUserMessage(history: string, text: string, claude: boolean): boolean {
+  const prompt = claude ? /(?:^|\n)\s*❯\s/u : /(?:^|\n)\s*\u203a /u;
+  return history.split(prompt).slice(1).some(block => {
     const lines = block.split("\n");
     const continuation = lines.slice(1).findIndex(line => line.trim() && !/^ {2}/.test(line));
     return compact(lines.slice(0, continuation < 0 ? undefined : continuation + 1).join("\n")).includes(compact(text));
@@ -100,6 +102,7 @@ function showsUserMessage(history: string, text: string): boolean {
 interface TextOperation {
   data: string;
   automaticSessionId?: string;
+  claudeIdle?: () => boolean;
   beforeConfirmation?: () => Promise<void>;
   waitForUserConfirmation: boolean;
   codex: boolean;
@@ -114,7 +117,7 @@ const paste = (text: string) => `\x1b[200~${text}\x1b[201~`;
 async function observe(options: TextOperation, check: (screen: ComposerScreen) => boolean, timeout = options.timeoutMs ?? 6000) {
   const deadline = Date.now() + timeout;
   do {
-    const screen = await codexComposer(await options.read());
+    const screen = await (options.claudeIdle ? claudeComposer : codexComposer)(await options.read());
     if (check(screen)) return screen;
     await new Promise(resolve => setTimeout(resolve, 100));
   } while (Date.now() < deadline);
@@ -182,11 +185,14 @@ export async function writeConsoleText(options: TextOperation): Promise<ConsoleW
   if (typeof options.waitForUserConfirmation !== "boolean" || typeof options.data !== "string") return result("error", "none", "data must be a string and waitForUserConfirmation is a required boolean without a default. Nothing was written.");
   const text = options.data.replace(/\r\n?/g, "\n");
   if (!text.trim() || Buffer.byteLength(text) > 65536 || /[\x00-\x08\x0b-\x1f\x7f]/.test(text) || text.includes("\t")) return result("error", "none", "Text input requires 1..65536 UTF-8 bytes without terminal control characters. Use the human terminal UI for keys, not this text operation.");
-  if (!options.codex || /^[!/]/.test(text.trimStart())) return result("error", "none", "Text input supports Codex/YCodex message composers, not shell/slash commands or unknown TUIs. Nothing was written. Use the terminal UI or the dedicated shell-command tools instead.");
+  const claude = !!options.claudeIdle;
+  if ((claude ? !options.automaticSessionId || options.waitForUserConfirmation : !options.codex) || /^[!/]/.test(text.trimStart())) return result("error", "none", "Text input supports Codex/YCodex message composers, not shell/slash commands or unknown TUIs. Nothing was written. Use the terminal UI or the dedicated shell-command tools instead.");
+  const composer = claude ? claudeComposer : codexComposer;
+  const matchesSession = (s: ComposerScreen) => options.claudeIdle ? options.claudeIdle() : s.sessionId === options.automaticSessionId;
   let before: ComposerScreen;
   try {
-    before = await codexComposer(await options.read());
-    if (options.automaticSessionId && (before.sessionId !== options.automaticSessionId || composerOccupancy(before) !== "free")) return result("error", "none", "Expected an idle matching session. Nothing was written.");
+    before = await composer(await options.read());
+    if (options.automaticSessionId && (!matchesSession(before) || composerOccupancy(before) !== "free")) return result("error", "none", "Expected an idle matching session. Nothing was written.");
     if (!before.ready) return result("error", "none", "The target composer is not ready or cannot be identified safely. Nothing was written.");
     if (!before.empty) return await withSavedDraft(options, before, send);
     return await send();
@@ -205,13 +211,13 @@ export async function writeConsoleText(options: TextOperation): Promise<ConsoleW
       // then recheck ownership before sending exactly one confirmation key.
       await new Promise(resolve => setTimeout(resolve, 250));
       await options.beforeConfirmation?.();
-      const current = await codexComposer(await options.read());
+      const current = await composer(await options.read());
       if (before.sessionId && current.sessionId !== before.sessionId) return result("unconfirmed", "none", "Session changed; no Enter sent.");
-      if (options.automaticSessionId && (current.sessionId !== options.automaticSessionId || current.status !== "ready" || current.queue)) return result("unconfirmed", "none", "Session or status changed after paste; no Enter was sent.");
+      if (options.automaticSessionId && (!matchesSession(current) || current.status !== "ready" || current.queue)) return result("unconfirmed", "none", "Session or status changed after paste; no Enter was sent.");
       if (!current.ready || current.draft !== pasted.draft || !matchesDraft(current.draft, text)) return result("unconfirmed", "none", "The composer changed before confirmation. No submit key was sent; inspect it manually.");
       submitKeySent = true;
       await options.write("\r");
-      const observed = await observe(options, screen => screen.ready && screen.empty && (compact(screen.queue).includes(compact(text)) || showsUserMessage(screen.history, text)));
+      const observed = await observe(options, screen => screen.ready && screen.empty && (compact(screen.queue).includes(compact(text)) || showsUserMessage(screen.history, text, claude)));
       if (!observed) return result("unconfirmed", "none", "One Enter was written, but TUI submission was not observed. No input was retried. Inspect the console/session before sending more input.");
       if (compact(observed.queue).includes(compact(text))) return result("queued", "tui_queue", "The TUI shows this input in its queue, not as an executed task or model response.");
       return result("submitted", "tui_history", "The composer cleared and the TUI shows the user message in its transcript. This does not prove model delivery, generation or command execution.");

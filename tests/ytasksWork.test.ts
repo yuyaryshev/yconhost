@@ -11,6 +11,7 @@ import { loadSettings } from "../src/server/settings.js";
 import { FakeTerminalFactory } from "../src/server/terminal.js";
 import { taskSignal, workSession, YTasksWork } from "../src/server/ytasksWork.js";
 import { createApp } from "../src/server/api.js";
+import { ClaudeSessions } from "../src/server/claudeSession.js";
 
 const hour = 3600000;
 const id = "example";
@@ -19,12 +20,12 @@ const mcpSignal = (deliveryId: string) =>
   `YTasks. Use local MCP ytasks_agent_read with deliveryId=${deliveryId} and follow the instructions.`;
 const assignment = (status = "queued", wakeId?: string) => {
   const deliveryId = randomUUID();
-  return { consoleId: id, sessionId, taskId: 1, deliveryId, wakeId, status, signal: taskSignal(deliveryId) };
+  return { consoleId: id, sessionId, taskId: 1, deliveryId, wakeId, status, signal: taskSignal(deliveryId), cliSignal: undefined as string | undefined };
 };
 let cleanup: () => void;
 afterEach(() => { vi.restoreAllMocks(); cleanup(); });
 
-function fixture() {
+function fixture(claude = false) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ytasks-work-"));
   const settings = { ...loadSettings(path.join(dataDir, "absent")), dataDir };
   settings.codexContexts.projectName = "codexes";
@@ -40,9 +41,13 @@ function fixture() {
       terminal.snapshot = async () => ({ cols: 180, rows: 20, output:
         "\x1bc\x1b[?2004h" + history + "\x1b[16;1H\u203a " + state.draft + "\x1b[18;1HGPT \u00b7 " +
         state.screenId.slice(0, 20) + "\x1b[19;1H" + state.screenId.slice(20) + " \u00b7 " + state.status + "\x1b[16;3H" });
+      if (claude) terminal.snapshot = async () => ({ cols: 175, rows: 20, output:
+        "\x1bc\x1b[?2004h" + history + "\x1b[16;1H" + "─".repeat(140) +
+        "\r\n❯\u00a0" + state.draft + "\r\n" + "─".repeat(140) +
+        "\r\n" + (state.status === "Ready" ? "Claude" : "esc to interrupt") + "\x1b[17;3H" });
       session.write = data => {
         session.writes.push(data);
-        if (data === "\r") { history += "\u203a " + state.draft + "\r\n"; state.draft = ""; }
+        if (data === "\r") { history += (claude ? "❯ " : "\u203a ") + state.draft + "\r\n"; state.draft = ""; }
         else state.draft += data.replace(/\x1b\[(?:200|201)~/g, "");
       };
       return terminal;
@@ -51,22 +56,128 @@ function fixture() {
   const factory = new Factory();
   const manager = new ConsoleManager(settings, new LogStore(settings), factory);
   manager.registerConsole({ id, name: id, project: "codexes", cwd: dataDir, shell: "cmd.exe",
-    command: "ycodex resume " + sessionId, sourceKey: sessionId, sourceValues: { session_id: sessionId } });
+    command: claude ? "cls && cd /d D:\\repo && claude --resume " + sessionId + " --dangerously-skip-permissions" : "ycodex resume " + sessionId,
+    sourceKey: sessionId, sourceValues: { session_id: sessionId } });
+  const dir = path.join(dataDir, "sessions");
+  fs.mkdirSync(dir);
+  const entry = { sessionId, kind: "interactive", procStart: "123", status: "idle", cwd: dataDir, pid: process.pid };
+  const register = (patch = {}) => fs.writeFileSync(path.join(dir, process.pid + ".json"), JSON.stringify({ ...entry, ...patch }));
+  const probe = vi.fn(async () => "123");
+  const sessions = new ClaudeSessions(dir, probe);
   const clock = () => state.time;
   const control = new ExternalControl(manager, clock);
-  let worker = new YTasksWork(manager, control, config, clock);
+  let worker = new YTasksWork(manager, control, config, clock, sessions);
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
     state.duringRead?.();
     if (state.offline) throw Error("offline");
     return Response.json({ observedAt: new Date(clock()).toISOString(), items: state.items });
   });
   cleanup = () => { worker.dispose(); control.dispose(); manager.dispose(); fs.rmSync(dataDir, { recursive: true, force: true }); };
-  return { manager, factory, control, state, fetch, dataDir,
-    restart() { worker.dispose(); worker = new YTasksWork(manager, control, config, clock); },
+  return { manager, factory, control, state, fetch, dataDir, register, probe,
+    restart() { worker.dispose(); worker = new YTasksWork(manager, control, config, clock, sessions); },
     async step(ms = 5000) { state.time += ms; await worker.poll(); },
     enterCount() { return factory.sessions[0].writes.filter(w => w === "\r").length; }
   };
 }
+
+it.each([true, false])("delivers Claude CLI only once on a matching idle user run (cliSignal supplied: %s)", async explicit => {
+  const f = fixture(true);
+  const row = f.manager.start(id);
+  const offer = f.state.items[0];
+  const cli = taskSignal(offer.deliveryId);
+  offer.signal = mcpSignal(offer.deliveryId);
+  offer.cliSignal = explicit ? cli : undefined;
+  f.register();
+  f.state.status = "Working";
+  await f.step();
+  f.state.status = "Ready";
+  f.state.draft = "my draft";
+  await f.step();
+  expect(f.probe).not.toHaveBeenCalled();
+  expect(f.factory.sessions[0].writes).toEqual([]);
+  f.state.draft = "";
+  await f.step();
+  expect(f.probe).toHaveBeenCalledWith(process.pid, row.pid);
+  f.restart();
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual(["\x1b[200~" + cli + "\x1b[201~", "\r"]);
+  offer.status = "running";
+  offer.wakeId = randomUUID();
+  await f.step();
+  await f.step();
+  expect(f.enterCount()).toBe(2);
+  f.state.items = [];
+  await f.step(hour * 2);
+  expect(f.factory.sessions[0].killed).toBe(false);
+});
+
+it("refuses missing, ambiguous, stale, busy or wrong Claude identities and altered signals", async () => {
+  const f = fixture(true);
+  const row = f.manager.start(id);
+  const item = f.state.items[0];
+  const cmd = row.command;
+  for (const suffix of [" --fork-session", " && echo hi", " --resume " + randomUUID()]) {
+    expect(workSession({ ...row, command: cmd + suffix }, sessionId)).toBeUndefined();
+  }
+  expect(workSession({ ...row, args: ["/K", "claude --resume " + randomUUID()] }, sessionId)).toBeUndefined();
+  await f.step();
+  for (const patch of [{ sessionId: randomUUID() }, { pid: 1 }, { cwd: "wrong" }, { status: "busy" }, { procStart: "999" }, { kind: "background" }]) {
+    f.register(patch);
+    await f.step();
+  }
+  f.register();
+  item.cliSignal = taskSignal(randomUUID());
+  await f.step();
+  item.cliSignal = taskSignal(item.deliveryId) + "\n";
+  await f.step();
+  item.cliSignal = undefined;
+  item.signal = mcpSignal(randomUUID());
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual([]);
+});
+
+it.each(["identity", "signal", "draft", "busy"])("never presses Enter or retries Claude after a change to %s during paste", async mode => {
+  const f = fixture(true);
+  f.manager.start(id);
+  f.register();
+  f.state.duringRead = () => {
+    if (!f.state.draft) return;
+    if (mode === "identity") f.register({ sessionId: randomUUID() });
+    if (mode === "signal") f.state.items[0].cliSignal = "wrong";
+    if (mode === "draft") f.state.draft += " user text";
+    if (mode === "busy") f.state.status = "Working";
+  };
+  await f.step();
+  f.state.duringRead = undefined;
+  f.state.items[0].cliSignal = undefined;
+  f.state.status = "Ready";
+  f.state.draft = "";
+  f.register();
+  f.restart();
+  await f.step();
+  expect(f.factory.sessions[0].writes).toHaveLength(1);
+  expect(f.enterCount()).toBe(0);
+});
+
+it("wakes only unclaimed Claude sessions and closes only its verified idle run after an hour", async () => {
+  const f = fixture(true);
+  f.register();
+  await f.step();
+  expect(f.factory.sessions).toHaveLength(0);
+  fs.unlinkSync(path.join(f.dataDir, "sessions", process.pid + ".json"));
+  await f.step();
+  f.register();
+  await f.step();
+  expect(f.enterCount()).toBe(1);
+  f.state.items = [];
+  await f.step();
+  f.register({ status: "busy" });
+  await f.step(hour);
+  expect(f.factory.sessions[0].killed).toBe(false);
+  f.register();
+  await f.step();
+  expect(f.factory.sessions[0].killed).toBe(true);
+});
 
 it("wakes only explicitly provisioned temporary agents in AGENTS_TEMP", async () => {
   const f = fixture();

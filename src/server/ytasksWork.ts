@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { readAgentJson, writeAgentJson } from "./agentFiles.js";
 import { codexComposer, composerOccupancy } from "./consoleInput.js";
+import { claudeOccupancy } from "./claudeOccupancy.js";
+import { claudeResume, ClaudeSessions } from "./claudeSession.js";
 import type { ConsoleManager } from "./consoleManager.js";
 import type { ExternalControl } from "./externalControl.js";
 import { ycodexHome } from "./folders/ycodexLaunch.mjs";
@@ -14,7 +16,7 @@ const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const service = "YTasks";
 type Work = {
   consoleId: string; sessionId: string; taskId: number; deliveryId: string; wakeId?: string;
-  signal: string; status: "queued" | "running" | "waiting" | "blocked";
+  signal: string; cliSignal?: string; status: "queued" | "running" | "waiting" | "blocked";
 };
 type Lease = {
   consoleId: string; runId: string; sessionId: string; nativeId: string;
@@ -34,6 +36,13 @@ export function taskSignal(id: string) {
 function matchesTaskSignal(item: Work) {
   return item.signal === taskSignal(item.deliveryId) ||
     item.signal === `YTasks. Use local MCP ytasks_agent_read with deliveryId=${item.deliveryId} and follow the instructions.`;
+}
+
+function deliveryText(item: Work, row: ConsoleRecord) {
+  if (!claudeResume(row.command)) return item.signal;
+  // Older YTasks snapshots expose only the validated Codex signal.
+  const cli = taskSignal(item.deliveryId);
+  if (item.cliSignal === undefined || item.cliSignal === cli) return cli;
 }
 
 function snapshot(value: any, now: number) {
@@ -60,9 +69,15 @@ function snapshot(value: any, now: number) {
 // A named resume must resolve to a single current native UUID. Never fall
 // back to a display name, the most recent session or a new chat.
 export function workSession(row: ConsoleRecord, sessionId: string, home = ycodexHome()) {
-  const target = resumeTarget(row);
-  if (!target || target[2] !== sessionId || row.sourceKey !== sessionId
+  if (row.sourceKey !== sessionId
     || (row.sourceValues?.session_id || row.pinnedVariables?.session_id || row.sourceKey) !== sessionId) return;
+  const claude = claudeResume(row.command);
+  if (claude) {
+    if (uuid.test(sessionId) && claude === sessionId && claudeResume(row.args.at(-1) ?? "") === sessionId) return sessionId;
+    return;
+  }
+  const target = resumeTarget(row);
+  if (!target || target[2] !== sessionId) return;
   const actual = resumeTarget({ ...row, command: row.args.at(-1) ?? "" });
   if (!actual || actual[1] !== target[1] || actual[2] !== sessionId) return;
   if (uuid.test(sessionId)) return sessionId;
@@ -91,7 +106,7 @@ export class YTasksWork {
   private lastSnapshot = 0;
 
   constructor(private manager: ConsoleManager, private control: ExternalControl, private config: YTasksProxyConfig,
-    private now = Date.now) {
+    private now = Date.now, private claude = new ClaudeSessions()) {
     this.file = path.join(manager.getSettings().dataDir, "ytasks-work.json");
     const state = readAgentJson<Journal>(this.file, { leases: [], consumed: [] });
     this.leases = new Map(state.leases.map(lease => [lease.consoleId, lease]));
@@ -127,10 +142,11 @@ export class YTasksWork {
 
   private async wake(item: Work, row: ConsoleRecord) {
     const key = signalId(item);
-    if (liveConsole(row) || !key || this.consumed.has(key)) return;
+    if (liveConsole(row) || !key || this.consumed.has(key) || !deliveryText(item, row)) return;
     const nativeId = workSession(row, item.sessionId);
     if (!nativeId || !this.eligible(row, item.sessionId, nativeId)) return;
     if (await this.manager.hasTaskDeliveryRun(row.id, nativeId)) return;
+    if (claudeResume(row.command) && !this.claude.absent(nativeId)) return;
     if (!this.eligible(row, item.sessionId, nativeId) || liveConsole(row) || this.now() - this.lastSnapshot > 10_000) return;
     const started = this.manager.start(row.id);
     if (!started.runId || !liveConsole(started)) { this.consumed.add(key); this.save(); return; }
@@ -155,18 +171,29 @@ export class YTasksWork {
     return snapshot(await response.json(), this.now());
   }
 
+  private async idleSession(row: ConsoleRecord, nativeId: string) {
+    const terminal = await this.manager.terminalScreen(row.id, false);
+    if (claudeResume(row.command)) {
+      if (row.pid && await claudeOccupancy(terminal) === "free") return this.claude.idle(nativeId, row.pid, row.cwd);
+      return;
+    }
+    const screen = await codexComposer(terminal);
+    if (screen.sessionId === nativeId && composerOccupancy(screen) === "free") return true;
+  }
+
   // Delivery belongs to an offer, not to the lifetime of the console. An
   // existing user run never gets a lease, a control binding or a close timer.
   private async deliver(item: Work, row: ConsoleRecord, lease?: Lease) {
-    const { id, runId, lastInputAt } = row;
+    const { id, runId, lastInputAt, pid, command } = row;
+    const signal = deliveryText(item, row);
     const key = signalId(item);
-    if (!key || this.consumed.has(key) || !runId || !row.pid) return;
+    if (!signal || !key || this.consumed.has(key) || !runId || !pid) return;
     const nativeId = lease?.nativeId ?? workSession(row, item.sessionId);
     if (!nativeId) return;
     let interrupted = false;
     let attempted = false;
     let observedAt = this.lastSnapshot;
-    const current = () => !interrupted && row.runId === runId && !!row.pid && (row.status === "running" || row.status === "ready")
+    const current = () => !interrupted && row.runId === runId && row.pid === pid && row.command === command && (row.status === "running" || row.status === "ready")
       && (attempted || row.lastInputAt === lastInputAt) && this.leases.get(id) === lease
       && this.eligible(row, item.sessionId, nativeId) && (lease || !this.control.get(id).binding);
     if (!current()) return;
@@ -175,18 +202,19 @@ export class YTasksWork {
       const latest = await this.readWork();
       const next = latest.work.get(id);
       if (latest.at < observedAt || next?.status !== item.status || next.wakeId !== item.wakeId || next.taskId !== item.taskId ||
-          next.sessionId !== item.sessionId || next.deliveryId !== item.deliveryId || next.signal !== item.signal) return false;
+          next.sessionId !== item.sessionId || next.deliveryId !== item.deliveryId || deliveryText(next, row) !== signal) return false;
       observedAt = latest.at;
       return true;
     };
     try {
-      const screen = await codexComposer(await this.manager.terminalScreen(id, false));
-      if (screen.sessionId !== nativeId || composerOccupancy(screen) !== "free" || !current()) return;
+      const idle = await this.idleSession(row, nativeId);
+      if (!idle || !current()) return;
       if (!await stillAssigned() || !current()) return;
       // writeText holds the existing per-console input lock and reads the
       // actual composer again. A refusal before the first write is retryable.
-      const result = await this.manager.writeText(id, item.signal, false, {
+      const result = await this.manager.writeText(id, signal, false, {
         sessionId: nativeId,
+        claudeIdle: idle === true ? undefined : idle,
         check: () => {
           if (!current() || this.now() - observedAt > 10_000) throw Error("YTasks delivery no longer current");
         },
@@ -237,8 +265,8 @@ export class YTasksWork {
     if (item) return this.deliver(item, row, lease);
     if (row.status === "starting" || this.now() < lease.closeAt!) return;
     const lastOutputAt = row.lastOutputAt;
-    const screen = await codexComposer(await this.manager.terminalScreen(id, false));
-    if (!owns() || this.now() - this.lastSnapshot > 10_000 || screen.sessionId !== lease.nativeId || composerOccupancy(screen) !== "free") return;
+    const idle = await this.idleSession(row, lease.nativeId);
+    if (!idle || !owns() || this.now() - this.lastSnapshot > 10_000) return;
     // Recheck the assignment and local intervention after reading the screen.
     let latest;
     try { latest = await this.readWork(); }
@@ -253,7 +281,7 @@ export class YTasksWork {
       this.save();
       return;
     }
-    if (row.lastOutputAt !== lastOutputAt) return;
+    if (row.lastOutputAt !== lastOutputAt || idle !== true && !idle()) return;
     this.release(id);
     this.manager.stop(id);
   }
