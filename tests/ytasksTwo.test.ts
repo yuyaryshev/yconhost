@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { conditionText, displayState, groupTasks, lanes, stackLayout, visible, type Job, type Question } from "../src/client/ytasksTwoModel.js";
+import { conditionText, displayState, groupTasks, lanes, placeDispatched, stackLayout, visible, type Job, type Question } from "../src/client/ytasksTwoModel.js";
 
 const owner = { id: "owner", name: "Юрий", consoleId: null };
 const worker = { id: "codexes:worker", name: "Таня", consoleId: "worker" };
@@ -27,6 +27,15 @@ it("fits drafts before a link, defers a tall draft, and aligns the next question
   expect(layout.get(question)?.margin).toBe(120);
   expect(layout.get(answer)).toEqual({ order: 2, margin: 0 });
   expect(layout.get(tall)).toEqual({ order: 3, margin: 0 });
+});
+
+it("moves confirmed drafts across at the nearest left row without moving existing tasks relative to one another", () => {
+  const left = [{ id: 1, top: 20, height: 90 }, { id: 2, top: 120, height: 160 }];
+  const ids = [1, 9, 2, 3, 4, 5];
+  expect(placeDispatched(ids, left, [{ id: 3, top: 110 }])).toEqual([1, 9, 3, 2, 4, 5]);
+  expect(placeDispatched(ids, left, [{ id: 3, top: 260 }, { id: 4, top: 18 }, { id: 5, top: 225 }]))
+    .toEqual([4, 1, 9, 2, 5, 3]);
+  expect(placeDispatched(ids, [], [{ id: 5, top: 0 }])).toEqual(ids);
 });
 
 it("uses the same assignee groups as the classic board, including separate Lite modules", () => {

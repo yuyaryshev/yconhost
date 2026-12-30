@@ -75,7 +75,11 @@ function Description({ value, editable, focus, change }: {
     const field = ref.current!;
     if (descriptionText(field) !== value) field.textContent = value.endsWith("\n") ? value + "\n" : value;
   }, [value]);
-  useLayoutEffect(() => { if (focus) ref.current?.focus({ preventScroll: true }); }, [focus]);
+  useLayoutEffect(() => {
+    if (!focus) return;
+    ref.current?.scrollIntoView({ block: "nearest" });
+    ref.current?.focus({ preventScroll: true });
+  }, [focus]);
   return <div ref={ref} className="two-description" role="textbox" aria-multiline="true" aria-label="Описание"
     aria-readonly={!editable} contentEditable={editable ? "plaintext-only" : false}
     onInput={e => change(descriptionText(e.currentTarget))} />;
@@ -104,7 +108,7 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
   if (!draft.current && !pending.current && !sending.current) latest.current = task;
   const value = edit ?? fields(task);
   useEffect(() => {
-    if (localKey && edit && !task && (review || edit.description.length || edit.startCondition))
+    if (localKey && edit && !task)
       sessionStorage.setItem(localKey, JSON.stringify({ value: edit, chat, quick, reviewTitle: sourceTitle }));
   }, [localKey, edit, chat, quick, task, sourceTitle, review]);
   const condition = value.startCondition;
@@ -112,6 +116,7 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
   const active = !!task?.autoConfirmAt && !task.dispatchAt;
   const deadline = Date.parse(task?.dispatchAt || task?.autoConfirmAt || "");
   const timed = Number.isFinite(deadline);
+  const paused = task?.status === "draft" && !timed;
   const editable = allowed("edit") && !task?.dispatchAt && !busy;
   const chatError = assigneeId === "chatgpt" && !task ? destinationError(chat) : undefined;
   const tooLong = value.description.length > descriptionLimit;
@@ -162,7 +167,7 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
     draft.current = next;
     setEdit(next);
     if (!task) {
-      if (review || next.description.length || next.startCondition) keep(); else clear();
+      keep();
       return;
     }
     clearTimeout(timer.current);
@@ -191,11 +196,13 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
     try {
       if (!latest.current) {
         await write({ action: "create", description: value.description, assigneeId,
-          autoConfirm: false, ...(quick && { quick }),
+          autoConfirm: true, ...(quick && { quick }),
           ...(condition && { startCondition: condition }), ...(assigneeId === "chatgpt" && { chatgpt: chat }) });
         draft.current = undefined;
         setEdit(undefined);
-      } else await flush();
+        return;
+      }
+      await flush();
       if (kind === "cancel") await write({ action: "cancel", text: "Черновик удалён" });
       if (kind === "confirm") await write({}, "confirm");
       if (kind === "reset") {
@@ -212,7 +219,9 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
     }
   }
   const canConfirm = allowed("confirm") && !task?.dispatchAt;
-  return <article className="two-card two-draft" data-draft={task?.id ?? "new"} data-review={review} data-timed={timed}>
+  const timerTitle = active ? "Сбросить таймер на 3 минуты" : paused ? "Возобновить таймер на 3 минуты" : "Запустить таймер на 3 минуты";
+  return <article className="two-card two-draft" data-draft={task?.id ?? "new"} data-review={review} data-timed={timed} data-dispatch-at={task?.dispatchAt}>
+    {paused && <span className="two-arrow two-paused" role="img" aria-label="Автоподтверждение на паузе" title="Автоподтверждение на паузе"><Pause fill="currentColor" /></span>}
     {timed && <button type="button" className="two-arrow" aria-label={"Подтвердить задачу №" + task?.id}
       title="Подтвердить сейчас" disabled={!canConfirm || busy || !valid} onClick={() => submit("confirm")}>
       <span style={{ "--progress": (task?.dispatchAt ? 100 : progress) + "%" } as React.CSSProperties} />
@@ -223,17 +232,18 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
         {!task && <button className="two-icon" title="Быстрое поручение" aria-label="Быстрое поручение" aria-pressed={quick} disabled={busy} onClick={() => setQuick(!quick)}><Zap /></button>}
         {editable && <button className="two-icon" title="Условие запуска" aria-label="Условие запуска" aria-pressed={schedule || !!condition} onClick={() => configure(!schedule)}><GitBranch /></button>}
         {active && allowed("pauseAutoConfirm") && <button className="two-icon" disabled={busy} aria-label="Приостановить таймер" title="Приостановить таймер" onClick={() => submit("pause")}><Pause /></button>}
-        {allowed("resetAutoConfirm") && <button className="two-icon" disabled={busy || !valid} aria-label="Запустить таймер" title="Запустить таймер на 3 минуты" onClick={() => submit("reset")}><RotateCw /></button>}
+        {task && allowed("resetAutoConfirm") && <button className="two-icon" disabled={busy || !valid} aria-label={timerTitle} title={timerTitle} onClick={() => submit("reset")}><RotateCw /></button>}
         {allowed("cancel") && <button className="two-icon" title="Удалить черновик" aria-label="Удалить черновик" disabled={busy} onClick={() => submit("cancel")}><X /></button>}
-        {canConfirm && <button className="two-icon two-send" disabled={busy || !valid} title="Отправить" aria-label="Отправить задачу" onClick={() => submit("confirm")}><Send /></button>}
+        {!task && <button className="two-icon two-send" disabled={busy || !valid} title={timerTitle} aria-label="Отправить задачу" onClick={() => submit("reset")}><Send /></button>}
       </div>
       {task?.title && !task.titlePending && <strong>{task.title}</strong>}
-      <Description value={value.description} editable={editable} focus={!!review && !saved} change={description => change({ description })} />
+      <Description value={value.description} editable={editable} focus={!!localKey && !localKey.endsWith(".0") && !saved} change={description => change({ description })} />
     </div>
     {task && <div className="two-line two-meta">
       {voice && <Mic size={16} />}
+      {task.quick && <Zap size={15} aria-label="Быстрое поручение" />}
       <button className="two-id" onClick={() => onOpen(task.id)}>№{task.id}</button>
-      {timed && <span className="two-good"><Clock3 size={15} /> {task.dispatchAt ? "Отправляется" : "Отправка через"} {clock}</span>}
+      {timed && <time className="two-deadline" title={new Date(deadline).toLocaleString("ru")}><Clock3 size={15} /> {task.dispatchAt ? "Отправляется" : "Отправка через"} {clock}</time>}
     </div>}
     {tooLong && <div className="two-error" role="alert">Описание превышает лимит {descriptionLimit} символов.</div>}
     {!task && assigneeId === "chatgpt" && <ChatFields value={chat} change={changeChat} />}

@@ -1,23 +1,26 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
+import { Combobox, ComboboxItem, ComboboxPopover, ComboboxProvider, Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import {
   ArrowLeftRight, Bell, BellRing, Bot, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp,
   CirclePause, Clock3, FileText, Folder, GitBranch, History, List, LoaderCircle, MessageCircleQuestion,
-  OctagonAlert, Pause, Play, Search, Send, Undo2, X, Zap
+  ExternalLink, OctagonAlert, Pause, Play, Plus, Search, Send, Undo2, X, Zap
 } from "lucide-react";
 import { AcceptActionMenu, alertLabels, deliveryReasons, invoke, useAction, useBoardAlerts, useRead } from "./YTasks.js";
-import { acceptanceControl, boardStart, BoardOrder, duration } from "./ytasksBoard.js";
+import { acceptanceControl, acceptanceDelay, boardStart, BoardOrder, doneLabel, duration, newerReceipt, nextMode,
+  type ConsoleTarget, type DoneMode } from "./ytasksBoard.js";
 import { inWork } from "./ytasksAlerts.js";
-import { stackLayout, conditionText, displayState, groupTasks, lanes, visibilityLabels,
+import { stackLayout, conditionText, displayState, groupTasks, lanes, placeDispatched, visibilityLabels,
   type Job, type Lane, type Page, type Visibility } from "./ytasksTwoModel.js";
 import { DraftEditor, Schedule, validCondition } from "./YTasksTwoDraft.js";
 import "./ytasksTwo.css";
 
 type BoardProps = {
   dialog: ReturnType<typeof useDialogStore>; alerts: ReturnType<typeof useBoardAlerts>; onOpen: (id: number) => void;
+  consoles: ConsoleTarget[]; onConsole: (id: string) => void;
 };
-type Context = Pick<BoardProps, "onOpen" | "alerts"> & {
+type Context = Pick<BoardProps, "onOpen" | "alerts" | "onConsole"> & {
   page: Page; now: number; refresh: () => void;
+  receipt: (task: Job) => void;
   rememberCategory: (id: string, active: boolean) => void;
 };
 
@@ -34,12 +37,14 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
   const action = useAction();
   const state = displayState(job);
   const [label, Icon] = states[state] ?? [job.statusLabel, Clock3];
-  const since = job.startedAt || job.createdAt;
+  const since = job.startedAt;
   const accept = acceptanceControl(job);
   const watch = alerts.watches[job.id];
   const mode = watch?.mode ?? "off";
   const canAsk = job.allowedActions.includes("ask") && !job.acceptAt;
-  const until = job.acceptAt ? Math.max(0, Math.ceil((Date.parse(job.acceptAt) - Date.now()) / 1000)) : null;
+  const remaining = job.acceptAt ? Math.max(0, Math.min(acceptanceDelay, Date.parse(job.acceptAt) - now)) : null;
+  const undo = review ? "Отменить приёмку" : "Отменить закрытие";
+  const deadline = job.acceptAt ? new Date(job.acceptAt).toLocaleString("ru") : "";
   const reason = job.deliveryReason || (job.deliveryFailure && (deliveryReasons[job.deliveryFailure.code] || job.deliveryFailure.code))
     || job.chatgpt?.detail;
   const wait = job.blockedBy;
@@ -52,18 +57,19 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
   const canSchedule = job.status === "queued" && job.allowedActions.includes("setStartCondition");
   async function acceptJob() {
     if (!accept) return;
-    await action.send({ action: accept.action, taskId: job.id, expectedRevision: job.revision });
+    const result = await action.send({ action: accept.action, taskId: job.id, expectedRevision: job.revision });
+    if (result) ctx.receipt(result.task);
     refresh();
   }
-  const check = accept && <button className="two-icon two-good" aria-label={accept.deadline ? "Отменить приёмку" : accept.label}
-    title={accept.deadline ? "Отменить приёмку" : accept.label} disabled={action.busy || until === 0}
+  const check = accept && <button className="two-icon two-good" aria-label={accept.deadline ? undo : accept.label}
+    title={accept.deadline ? undo + " до " + deadline : accept.label} disabled={action.busy || remaining === 0}
     onClick={acceptJob}>{accept.deadline ? <Undo2 /> : <Check />}</button>;
   return <article className="two-card two-job" data-task={job.id} data-state={state}>
     <div className="two-line two-meta">
       <button className="two-id" onClick={() => ctx.onOpen(job.id)}>№{job.id}</button>
       {job.quick && <Zap size={14} aria-label="Быстрое поручение" />}
       <span className="two-actor"><span>от:</span> {job.reporter.name}</span>
-      <time title={new Date(since).toLocaleString("ru")}>с {boardStart(since, now)} · {duration(since, job.completedAt ? Date.parse(job.completedAt) : now)}</time>
+      {since && <time title={new Date(since).toLocaleString("ru")}>с {boardStart(since, now)} · {duration(since, job.completedAt ? Date.parse(job.completedAt) : now)}</time>}
       <span className="two-status">{label} <Icon size={16} /></span>
     </div>
     <div className="two-line">
@@ -85,7 +91,7 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
     {reason && <div className={state === "failure" ? "two-error" : "two-muted"}>{reason}</div>}
     {!question && wait?.reason === "Question" && <div className="two-error">{wait.text}</div>}
     {(review || accept || canAsk || job.acceptAt) && <div className="two-line two-actions">
-      {until !== null ? <span className="two-good"><Clock3 size={15} /> Принятие через {until} с</span>
+      {remaining !== null ? <time className="two-good" title={deadline}><Clock3 size={15} /> {review ? "Приёмка" : "Закрытие"} через {Math.ceil(remaining / 1000)} с</time>
         : review && job.result ? <button className="two-result" onClick={() => ctx.onOpen(job.id)} title={job.result}><FileText size={15} /><span>{job.result}</span></button> : null}
       <div className="two-tools">
         {!review && check}
@@ -93,6 +99,8 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
         <AcceptActionMenu task={job} action={action} refresh={refresh} />
       </div>
     </div>}
+    {remaining !== null && <div className="two-accept-progress" role="progressbar" aria-label={review ? "Приёмка" : "Закрытие"}
+      aria-valuenow={Math.round((1 - remaining / acceptanceDelay) * 100)} style={{ transform: "scaleX(" + (1 - remaining / acceptanceDelay) + ")" }} />}
     {review && (check || follow) && <div className="two-review-tools">
       {check}
       {follow && <button type="button" className="two-follow" title="Новое поручение в продолжение"
@@ -159,8 +167,8 @@ function useStackAlignment(signature: string, collapsed: boolean) {
   return grid;
 }
 
-function Category({ id, name, jobs, ctx, canCreate }: {
-  id: string; name: string; jobs: Job[]; ctx: Context; canCreate: boolean;
+function Category({ id, name, jobs, ctx, canCreate, consoleId, compose }: {
+  id: string; name: string; jobs: Job[]; ctx: Context; canCreate: boolean; consoleId?: string; compose?: () => void;
 }) {
   const [collapsed, collapse] = useState(false);
   const [asking, setAsking] = useState(new Set<number>());
@@ -194,7 +202,7 @@ function Category({ id, name, jobs, ctx, canCreate }: {
       clear={() => {
         if (localKey) sessionStorage.removeItem(localKey);
         if (!Object.keys(sessionStorage).some(key => key.startsWith(prefix))) ctx.rememberCategory(id, false);
-        if (review && localKey) setContinuations(prev => { const next = new Map(prev); next.delete(localKey); return next; });
+        if (localKey && localKey !== prefix + "0") setContinuations(prev => { const next = new Map(prev); next.delete(localKey); return next; });
       }} />;
   }
   const pending = new Map(continuations);
@@ -212,11 +220,26 @@ function Category({ id, name, jobs, ctx, canCreate }: {
     return { key, lane, link, children, order: i * 2 };
   });
   const grid = useStackAlignment(JSON.stringify([pairs.map(p => [p.key, p.link]), drafts.map(t => t.id), [...pending.keys()], canCreate]), collapsed);
+  useLayoutEffect(() => {
+    if (!compose || !grid.current) return;
+    if (collapsed) { collapse(false); return; }
+    const primary = grid.current.querySelector<HTMLElement>(".two-right .two-description");
+    if (sessionStorage.getItem(prefix + "0")) follow(0);
+    else {
+      primary?.scrollIntoView({ block: "center" });
+      primary?.focus({ preventScroll: true });
+    }
+    compose();
+  }, [!!compose, collapsed]);
   return <section className="two-project" data-category={id}>
-    <button className="two-fold" aria-expanded={!collapsed} onClick={() => collapse(!collapsed)}>
-      {collapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}<Folder size={16} />{name}
-      <small>{jobs.length}</small>
-    </button>
+    <div className="two-group-head">
+      <button className="two-fold" aria-expanded={!collapsed} onClick={() => collapse(!collapsed)}>
+        {collapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}<Folder size={16} />{name}
+        <small>{jobs.length}</small>
+      </button>
+      {consoleId && <button className="two-icon" aria-label={"Перейти в консоль " + name} title="Перейти в консоль"
+        onClick={() => ctx.onConsole(consoleId)}><ExternalLink /></button>}
+    </div>
     <div className="two-grid" ref={grid} hidden={collapsed}>
       <div className="two-stack">
         {pairs.map(({ key, lane, link, order }) =>
@@ -232,27 +255,73 @@ function Category({ id, name, jobs, ctx, canCreate }: {
           <div className="two-right two-related" key={key} data-anchor={key} data-link={link} style={{ "--mobile": order + 1 } as React.CSSProperties}>
             <span className="two-bridge" aria-hidden="true" />{children}
           </div>)}
-        {Array.from(pending, ([key, review]) => <div className="two-right" key={key}>{editor(key, review)}</div>)}
+        {Array.from(pending, ([key, review]) => <div className="two-right" key={key}>{editor(key, review || undefined)}</div>)}
       </div>
     </div>
   </section>;
 }
 
-const poll = (page: Page) => page.tasks.some(job => job.dispatchAt || job.acceptAt) ? 650 : 2000;
-export function YTasksTwo({ dialog, alerts, onOpen }: BoardProps) {
+function Recipient({ page, consoles, pick }: { page: Page; consoles: ConsoleTarget[]; pick: (id: string) => void }) {
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLowerCase();
+  const targets = new Map(consoles.map(c => [c.id, c]));
+  const choices = page.actors.filter(actor => actor.id !== "symcode_lite").map(actor => ({
+    actor, console: actor.consoleId ? targets.get(actor.consoleId) : undefined
+  })).filter(({ actor, console }) => [actor.name, console?.name, console?.project].some(s => s?.toLowerCase().includes(term)));
+  return <ComboboxProvider value={query} setValue={setQuery}>
+    <Combobox autoFocus autoSelect aria-label="Исполнитель" placeholder="Исполнитель" />
+    <ComboboxPopover portal gutter={4} className="ytasks-assignees two-recipients">
+      {choices.map(({ actor, console }) => <ComboboxItem key={actor.id} value={actor.id} setValueOnClick={false}
+        onClick={() => pick(actor.id)}><span>{actor.name}</span><small>{console?.project}</small></ComboboxItem>)}
+      {!choices.length && <div role="status">Нет совпадений</div>}
+    </ComboboxPopover>
+  </ComboboxProvider>;
+}
+
+function transferDrafts(root: HTMLElement, page: Page, order: BoardOrder) {
+  const active = new Set(page.tasks.filter(job => job.status !== "draft").map(job => job.id));
+  let ids: number[] | undefined;
+  let focus: number | undefined;
+  for (const section of Array.from(root.querySelectorAll<HTMLElement>(".two-project"))) {
+    const moved = Array.from(section.querySelectorAll<HTMLElement>("[data-draft]"))
+      .filter(el => active.has(Number(el.dataset.draft)) && el.offsetHeight);
+    if (!moved.length) continue;
+    const focused = moved.find(el => el.contains(document.activeElement));
+    if (focused) focus = Number(focused.dataset.draft);
+    const left = Array.from(section.querySelectorAll<HTMLElement>("[data-task]"), el => ({
+      id: Number(el.dataset.task), top: el.getBoundingClientRect().top, height: el.offsetHeight
+    })).filter(row => active.has(row.id));
+    ids = placeDispatched(ids ?? [...order.ids], left, moved.map(el => ({ id: Number(el.dataset.draft), top: el.getBoundingClientRect().top })));
+  }
+  if (!ids) return;
+  const rank = new Map(ids.map((id, i) => [id, i]));
+  order.ids.clear();
+  for (const id of ids) order.ids.add(id);
+  page.tasks.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  return focus;
+}
+
+const poll = (page: Page) => page.tasks.some(job => job.dispatchAt || job.acceptAt) ? 450 : 2000;
+export function YTasksTwo({ dialog, alerts, onOpen, consoles, onConsole }: BoardProps) {
   const open = dialog.useState("open");
   const [version, bump] = useState(0);
   const [mode, setMode] = useState<Visibility>("all");
-  const [history, setHistory] = useState(false);
+  const [history, setHistory] = useState<DoneMode>("hide");
+  const [picker, setPicker] = useState(false);
+  const [compose, setCompose] = useState("");
+  const content = useRef<HTMLDivElement>(null);
+  const focus = useRef<number | undefined>(undefined);
+  const [receipts, setReceipts] = useState(new Map<number, Job>());
   const [category, select] = useState("");
   const [expanded, expand] = useState(() => new Set(["ordinary", "lite"]));
   const [kept, keep] = useState(() => new Set(Object.keys(sessionStorage)
     .filter(key => key.startsWith("ytasks2.compose.")).map(key => key.slice("ytasks2.compose.".length, key.lastIndexOf(".")))));
   const [search, searchFor] = useState<string>();
-  const [now, setNow] = useState(Date.now);
+  const [, tick] = useState(0);
+  const now = Date.now();
   useEffect(() => {
-    if (!open) return;
-    const ticker = setInterval(() => setNow(Date.now()), 500);
+    if (!open) { setPicker(false); setReceipts(new Map()); return; }
+    const ticker = setInterval(() => tick(v => v + 1), 500);
     return () => clearInterval(ticker);
   }, [open]);
   const order = useMemo(() => new BoardOrder(), [open]);
@@ -265,14 +334,24 @@ export function YTasksTwo({ dialog, alerts, onOpen }: BoardProps) {
       page.tasks.push(...next.tasks);
     }
     page.tasks = [...new Map(page.tasks.map(t => [t.id, t])).values()];
-    if (!signal.aborted) order.remember(page);
+    if (!signal.aborted) {
+      order.remember(page);
+      if (content.current) focus.current = transferDrafts(content.current, page, order);
+    }
     return page;
   }, [order]);
-  const { data, error } = useRead<Page>(open ? { view: "board", doneMode: history ? "all" : "hide" } : null, version, poll, true, read);
+  const { data, error } = useRead<Page>(open ? { view: "board", doneMode: history } : null, version, poll, true, read);
+  useLayoutEffect(() => {
+    if (focus.current) content.current?.querySelector<HTMLElement>('[data-task="' + focus.current + '"] .two-title')?.focus({ preventScroll: true });
+    focus.current = undefined;
+  }, [data]);
   const query = search?.trim().toLowerCase();
   const matches = (task: Job) => !query || [task.title, task.description, task.project, task.assignee.name, task.reporter.name, "№" + task.id,
     ...(task.questions ?? []).map(q => q.text)].some(s => s?.toLowerCase().includes(query));
-  const groups = groupTasks(data?.tasks.filter(matches) ?? [], mode, order);
+  const groups = groupTasks(data?.tasks.map(row => {
+    const receipt = receipts.get(row.id);
+    return receipt && newerReceipt(receipt, row) ? receipt : row;
+  }).filter(matches) ?? [], mode, order);
   const choices = new Map(data?.actors.filter(a => a.id !== "symcode_lite").map(a => [a.id, a.name]));
   const names = new Map(choices);
   for (const type of ["ordinary", "lite"] as const) {
@@ -281,7 +360,8 @@ export function YTasksTwo({ dialog, alerts, onOpen }: BoardProps) {
   for (const key of [...kept, category]) {
     if (choices.has(key) && !groups.ordinary.has(key) && !query) groups.ordinary.set(key, []);
   }
-  const ctx = data && { page: data, alerts, onOpen, now, refresh: () => bump(v => v + 1),
+  const ctx = data && { page: data, alerts, onOpen, onConsole, now, refresh: () => bump(v => v + 1),
+    receipt: (task: Job) => setReceipts(prev => new Map(prev).set(task.id, task)),
     rememberCategory: (id: string, active: boolean) => keep(prev => {
       if (prev.has(id) === active) return prev;
       const next = new Set(prev);
@@ -291,6 +371,14 @@ export function YTasksTwo({ dialog, alerts, onOpen }: BoardProps) {
   return <Dialog store={dialog} className="ytasks-two" backdrop={<div className="backdrop two-backdrop" />}>
     <header className="two-head">
       <DialogHeading render={<h2 />}><span>Y</span> YTasks 2</DialogHeading>
+      {ctx?.page.allowedActions.includes("create") && <>
+        <button className="two-icon" title="Новая задача" aria-label="Новая задача" aria-expanded={picker} onClick={() => setPicker(!picker)}><Plus /></button>
+        {picker && <Recipient page={ctx.page} consoles={consoles} pick={id => {
+          setPicker(false); select(""); searchFor(undefined);
+          expand(prev => new Set(prev).add("ordinary"));
+          ctx.rememberCategory(id, true); setCompose(id);
+        }} />}
+      </>}
       <div className="two-filter"><Folder size={18} />
         <select aria-label="Категория" value={category} onChange={e => select(e.target.value)}>
           <option value="">Все категории</option>
@@ -302,12 +390,13 @@ export function YTasksTwo({ dialog, alerts, onOpen }: BoardProps) {
       {search !== undefined && <input type="search" autoFocus value={search} aria-label="Поиск" placeholder="Поиск" onChange={e => searchFor(e.target.value)} />}
       <button className="two-icon" title="Поиск задач" aria-label="Поиск задач" aria-pressed={search !== undefined}
         onClick={() => searchFor(search === undefined ? "" : undefined)}><Search /></button>
-      <button className="two-icon" title="Показать завершённые" aria-label="Показать завершённые" aria-pressed={history}
-        onClick={() => setHistory(!history)}><History /></button>
+      <button className="two-icon two-history" title={doneLabel(history) + ". Показать: " + doneLabel(nextMode(history)).split(": ")[1]}
+        aria-label={doneLabel(history)} aria-pressed={history !== "hide"} onClick={() => setHistory(nextMode(history))}>
+        <History />{history === "recent" ? "10 мин" : history === "all" ? "Все" : null}</button>
       <DialogDismiss className="two-icon" aria-label="Закрыть доску" title="Закрыть доску"><X /></DialogDismiss>
     </header>
-    {error && <div className="two-error" role="alert">{error}</div>}
-    <div className="two-content">
+    {error && <div className="two-offline" role="alert" title={error}>Нет связи с сервером</div>}
+    <div className="two-content" ref={content}>
       {ctx && (["ordinary", "lite"] as const).map(type => {
         const rows = Array.from(groups[type]).filter(([key]) => !category || key === category);
         const shown = expanded.has(type);
@@ -323,6 +412,8 @@ export function YTasksTwo({ dialog, alerts, onOpen }: BoardProps) {
           </button>
           <div hidden={!shown}>{rows.map(([key, jobs]) =>
             <Category key={key} id={key} name={names.get(key)!} jobs={jobs} ctx={ctx}
+              consoleId={consoles.find(c => c.id === (jobs[0]?.assignee ?? data?.actors.find(a => a.id === key))?.consoleId)?.id}
+              compose={compose === key ? () => setCompose("") : undefined}
               canCreate={type === "ordinary" && choices.has(key) && ctx.page.allowedActions.includes("create")} />
           )}</div>
         </section>;

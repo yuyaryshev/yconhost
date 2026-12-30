@@ -700,7 +700,7 @@ function App() {
       {runtimeDialogTarget?.mode === "create" ? <AgentCreateDialog key={runtimeDialogTarget.version} dialog={runtimeDialog} onCreated={async id => { await refresh(); setSelectedId(id); setCollapsedProjects(new Set()); }} /> : null}
       {runtimeDialogTarget?.mode === "settings" ? <RuntimeSettingsDialog key={runtimeDialogTarget.version} dialog={runtimeDialog} /> : null}
       <YTasksBoard dialog={ytasksBoard} alerts={taskAlerts} consoles={consoles} onOpen={id => openTask(id, true)} onConsole={openTaskConsole} />
-      <YTasksTwo dialog={secondBoard} alerts={taskAlerts} onOpen={id => openTask(id, true)} />
+      <YTasksTwo dialog={secondBoard} alerts={taskAlerts} consoles={consoles} onConsole={openTaskConsole} onOpen={id => openTask(id, true)} />
       {taskTarget ? <YTasksCard key={taskTarget.id} dialog={ytasksCard} taskId={taskTarget.id} onConsole={openTaskConsole} onBack={taskTarget.fromBoard ? ytasksCard.hide : undefined} /> : null}
     </main>
   );
