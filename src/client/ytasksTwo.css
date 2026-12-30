@@ -143,8 +143,7 @@
 .two-card .two-title { flex: 1; text-align: left; font-size: 16px; font-weight: 650; }
 .two-title:hover, .two-result:hover, .ytasks-two .two-id:hover, .two-draft .two-continuation:hover { color: var(--info); }
 .two-questions, .two-tools { gap: 2px; }
-.two-tools, .ytasks-two .two-push { margin-left: auto; }
-.two-tools { flex-wrap: wrap; justify-content: end; }
+.two-tools { margin-left: auto; flex-wrap: wrap; justify-content: end; }
 .two-card .two-result { color: var(--text-muted); flex: 1 1 160px; text-align: left; font-size: 14px; }
 .two-result span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .two-good, .ytasks-two .two-good { color: var(--good); }
@@ -217,6 +216,7 @@
 :is(.two-pair,.two-related)[data-link] .two-card { border-color: var(--line); box-shadow: inset 0 0 0 .5px var(--line); }
 :is(.two-pair,.two-related)[data-link="follow"] { --line: var(--info); --ink: var(--info); }
 .two-linked { background: color-mix(in srgb,var(--line) 13%,var(--surface)); color: var(--ink); }
+.two-linked .two-line > b { flex: 1; min-width: 0; }
 .two-question { padding-top: 8px; margin-top: 2px; border-top: 1px solid color-mix(in srgb,var(--line) 44%,transparent); color: var(--ink); white-space: pre-wrap; }
 .two-bridge { position: absolute; pointer-events: none; right: 100%; top: 16px; width: calc(var(--gap) + 2px); height: 3px; background: var(--line); }
 .two-bridge::before, .two-bridge::after { content: ""; position: absolute; width: 12px; height: 12px; border-radius: 50%; background: var(--line); top: -4px; left: -6px; }

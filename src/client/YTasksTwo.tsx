@@ -131,14 +131,18 @@ function Correspondence({ lane, finish, onOpen }: { lane: Lane; finish: () => vo
     if (result) { sessionStorage.removeItem(key); setText(""); finish(); }
   }
   return <section className="two-card two-linked" data-for={job.id} data-question={question?.id}>
-    <div className="two-line"><MessageCircleQuestion size={17} /><b>{incoming ? "Ответ" : "Вопрос"} · {who.name} · <button className="two-id" onClick={() => onOpen(job.id)}>№{job.id}</button></b>
-      {!question && <button className="two-icon two-push" title="Закрыть вопрос" aria-label="Закрыть вопрос" onClick={() => { sessionStorage.removeItem(key); finish(); }}><X /></button>}</div>
-    {editable ? <>
-      <textarea autoFocus={!question} value={text} disabled={action.busy} aria-label={incoming ? "Ответ" : "Вопрос"} maxLength={16384}
+    <div className="two-line">
+      <MessageCircleQuestion size={17} />
+      <b>{incoming ? "Ответ" : "Вопрос"} · {who.name} · <button className="two-id" onClick={() => onOpen(job.id)}>№{job.id}</button></b>
+      {editable && <div className="two-tools">
+        {!question && <button className="two-icon" title="Закрыть вопрос" aria-label="Закрыть вопрос" onClick={() => { sessionStorage.removeItem(key); finish(); }}><X /></button>}
+        <button className="two-icon two-send" title="Отправить" aria-label={incoming ? "Отправить ответ" : "Отправить вопрос"}
+          disabled={!text.trim() || action.busy} onClick={send}><Send /></button>
+      </div>}
+    </div>
+    {editable ? <textarea autoFocus={!question} value={text} disabled={action.busy} aria-label={incoming ? "Ответ" : "Вопрос"} maxLength={16384}
         placeholder={incoming ? "Написать ответ…" : "Задать вопрос…"} onChange={e => { setText(e.target.value); sessionStorage.setItem(key, e.target.value); }} />
-      <button className="two-icon two-push" title="Отправить" aria-label={incoming ? "Отправить ответ" : "Отправить вопрос"}
-        disabled={!text.trim() || action.busy} onClick={send}><Send /></button>
-    </> : <span className="two-muted">Ожидается ответ · {question.recipient.name}</span>}
+      : <span className="two-muted">Ожидается ответ · {question.recipient.name}</span>}
     {action.error && <span className="two-error" role="alert">{action.error}</span>}
   </section>;
 }
