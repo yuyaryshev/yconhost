@@ -21,7 +21,8 @@ import type { NativeWindowState, ProjectSummary } from "../server/types.js";
 import type { FolderCapabilities } from "../server/folderTypes.js";
 import { FolderEntryDialog, FolderSettingsDialog, requestJson } from "./FolderDialogs.js";
 import { AgentConsoleControls, AgentCreateDialog, ExternalControlPanel, RuntimeSettingsDialog } from "./RuntimePanels.js";
-import { useConsoleOccupancy, YTasksBoard, YTasksCard, YTasksRecent } from "./YTasks.js";
+import { useBoardAlerts, useConsoleOccupancy, YTasksBoard, YTasksCard, YTasksRecent } from "./YTasks.js";
+import { YTasksTwo } from "./YTasksTwo.js";
 
 const Occupancy = React.createContext<ReturnType<typeof useConsoleOccupancy>>({});
 
@@ -149,6 +150,8 @@ function App() {
   const entryDialog = useDialogStore();
   const folderSettingsDialog = useDialogStore();
   const ytasksBoard = useDialogStore();
+  const secondBoard = useDialogStore();
+  const taskAlerts = useBoardAlerts();
   const ytasksCard = useDialogStore();
   const [ytasksEnabled, setYTasksEnabled] = useState(false);
   const occupancy = useConsoleOccupancy();
@@ -167,7 +170,7 @@ function App() {
     if (!console) return;
     setSelectedId(id);
     setCollapsedProjects(current => { const next = new Set(current); next.delete(console.project); return next; });
-    ytasksCard.hide(); ytasksBoard.hide();
+    ytasksCard.hide(); ytasksBoard.hide(); secondBoard.hide();
   };
   const [entryTarget, setEntryTarget] = useState<{ project: string; id?: string; operation?: "create" | "new"; version: number }>();
   const [folderSettingsTarget, setFolderSettingsTarget] = useState<{ project?: string; version: number }>();
@@ -450,6 +453,7 @@ function App() {
           </h1>
           <div className="header-actions">
             <Button className="ytasks-open" onClick={ytasksBoard.show}>YTasks</Button>
+            <Button className="ytasks-open" onClick={secondBoard.show}>YTasks 2</Button>
             <Button className="icon-button" onClick={createDefaultConsole} title="Create cmd console">
               +
             </Button>
@@ -695,7 +699,8 @@ function App() {
       {folderSettingsTarget ? <FolderSettingsDialog key={folderSettingsTarget.version} dialog={folderSettingsDialog} project={folderSettingsTarget.project} onSaved={refresh} /> : null}
       {runtimeDialogTarget?.mode === "create" ? <AgentCreateDialog key={runtimeDialogTarget.version} dialog={runtimeDialog} onCreated={async id => { await refresh(); setSelectedId(id); setCollapsedProjects(new Set()); }} /> : null}
       {runtimeDialogTarget?.mode === "settings" ? <RuntimeSettingsDialog key={runtimeDialogTarget.version} dialog={runtimeDialog} /> : null}
-      <YTasksBoard dialog={ytasksBoard} consoles={consoles} onOpen={id => openTask(id, true)} onConsole={openTaskConsole} />
+      <YTasksBoard dialog={ytasksBoard} alerts={taskAlerts} consoles={consoles} onOpen={id => openTask(id, true)} onConsole={openTaskConsole} />
+      <YTasksTwo dialog={secondBoard} alerts={taskAlerts} onOpen={id => openTask(id, true)} />
       {taskTarget ? <YTasksCard key={taskTarget.id} dialog={ytasksCard} taskId={taskTarget.id} onConsole={openTaskConsole} onBack={taskTarget.fromBoard ? ytasksCard.hide : undefined} /> : null}
     </main>
   );

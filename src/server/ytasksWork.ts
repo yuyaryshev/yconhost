@@ -16,7 +16,7 @@ const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const service = "YTasks";
 type Work = {
   consoleId: string; sessionId: string; taskId: number; deliveryId: string; wakeId?: string;
-  signal: string; cliSignal?: string; status: "queued" | "running" | "waiting" | "blocked";
+  signal: string; cliSignal?: string; status: "queued" | "running" | "waiting" | "blocked" | "review";
   autoTrustFolder?: boolean;
   deliveryFailure?: { code: string; at: string } | null;
 };
@@ -25,10 +25,11 @@ type Lease = {
   lastInputAt?: string; closeAt?: number; deliveryId: string; writing?: boolean;
 };
 type Journal = { leases: Lease[]; consumed: string[] };
+type Observation = "starting" | "unknown" | "busy" | "draft" | "ready";
 
 // Follow-ups reuse the agent's delivery credential, not its deduplication key.
 function signalId(item: Work) {
-  return item.status === "queued" ? item.deliveryId : item.status === "running" ? item.wakeId : undefined;
+  return item.status === "queued" ? item.deliveryId : item.status === "running" || item.status === "review" ? item.wakeId : undefined;
 }
 
 export function taskSignal(id: string) {
@@ -56,9 +57,9 @@ function snapshot(value: any, now: number) {
     if (!item || typeof item.consoleId !== "string" || !item.consoleId || work.has(item.consoleId)
       || typeof item.sessionId !== "string" || !item.sessionId || !Number.isSafeInteger(item.taskId) || item.taskId < 1
       || typeof item.deliveryId !== "string" || !uuid.test(item.deliveryId) || ids.has(item.deliveryId)
-      || item.wakeId !== undefined && (item.status !== "running" || typeof item.wakeId !== "string" ||
+      || item.wakeId !== undefined && (!["running", "review"].includes(item.status) || typeof item.wakeId !== "string" ||
         !uuid.test(item.wakeId) || item.wakeId === item.deliveryId || ids.has(item.wakeId))
-      || !["queued", "running", "waiting", "blocked"].includes(item.status) || !matchesTaskSignal(item)) {
+      || !["queued", "running", "waiting", "blocked", "review"].includes(item.status) || !matchesTaskSignal(item)) {
       throw Error("Invalid YTasks work entry");
     }
     work.set(item.consoleId, item);
@@ -102,6 +103,7 @@ export class YTasksWork {
   private readonly consumed: Set<string>;
   private readonly verifying = new Map<string, () => void>();
   private readonly verified = new Set<string>();
+  private readonly observations = new Map<string, Observation>();
   private readonly detach: () => void;
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
@@ -175,15 +177,31 @@ export class YTasksWork {
     return snapshot(await response.json(), this.now());
   }
 
-  private async idleSession(row: ConsoleRecord, nativeId: string, onFolder?: () => Promise<void>) {
+  private async observe(item: Work, row: ConsoleRecord, code: Observation) {
+    const key = signalId(item);
+    if (!key || this.stopped || this.observations.get(key) === code) return;
+    const { taskId, deliveryId, wakeId } = item;
+    const channel = deliveryText(item, row) === taskSignal(deliveryId) ? "cli" : "mcp";
+    try {
+      const response = await ytasksRequest(this.config, "/internal/yconsole/receipt",
+        { taskId, deliveryId, wakeId, channel, operation: "observe", code });
+      if (response.ok && (await response.json()).ok === true) this.observations.set(key, code);
+    } catch { /* An observation is not a receipt or permission to write. */ }
+  }
+
+  private async idleSession(row: ConsoleRecord, nativeId: string, item?: Work, onFolder?: () => Promise<void>) {
     const terminal = await this.manager.terminalScreen(row.id, false);
     if (claudeResume(row.command)) {
-      if (row.pid && await claudeOccupancy(terminal) === "free") return this.claude.idle(nativeId, row.pid, row.cwd);
-      return;
+      const state = await claudeOccupancy(terminal);
+      const idle = row.pid && state === "free" ? await this.claude.idle(nativeId, row.pid, row.cwd) : undefined;
+      if (item) await this.observe(item, row, idle ? "ready" : state === "busy" || state === "draft" ? state : "unknown");
+      return idle;
     }
     const screen = await codexComposer(terminal);
     if (screen.folderAccess) { await onFolder?.(); return; }
-    if (screen.sessionId === nativeId && composerOccupancy(screen) === "free") return true;
+    const state = screen.sessionId === nativeId ? composerOccupancy(screen) : "unknown";
+    if (item) await this.observe(item, row, state === "free" ? "ready" : state);
+    if (state === "free") return true;
   }
 
   private async receipt(item: Work, row: ConsoleRecord, code?: string) {
@@ -252,6 +270,7 @@ export class YTasksWork {
       if (!item.deliveryFailure && await this.receipt(item, row)) await this.diagnose(item, row, signal, "consumed_without_read");
       return;
     }
+    if (!pid || row.status === "starting") await this.observe(item, row, "starting");
     if (!pid && row.status === "starting" && !claudeResume(command)) {
       const input = await codexComposer(await this.manager.terminalScreen(id, false));
       if (input.folderAccess || input.ready && input.sessionId === nativeId && input.status === "ready") {
@@ -280,7 +299,7 @@ export class YTasksWork {
       return true;
     };
     try {
-      const idle = await this.idleSession(row, nativeId, async () => {
+      const idle = await this.idleSession(row, nativeId, item, async () => {
         if (item.autoTrustFolder === true && resumeTarget(row)?.[1].toLowerCase() === "ycodex" && current()) {
           const confirmed = await this.manager.confirmFolder(row, {
             cwd: row.cwd, guid: item.sessionId, command,
@@ -402,6 +421,8 @@ export class YTasksWork {
       if (!this.manager.runtimeAvailable()) throw Error("Terminal host offline");
       this.lastSnapshot = at;
       this.failed = false;
+      const active = new Set([...work.values()].map(signalId));
+      for (const key of this.observations.keys()) if (!active.has(key)) this.observations.delete(key);
       const rows = this.manager.list();
       await Promise.all([...work.values()].map(async item => {
         const row = rows.find(record => record.id === item.consoleId);

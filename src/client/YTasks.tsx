@@ -33,7 +33,7 @@ function historyName(event: TaskEvent) {
 }
 const textActions = new Set(["submit", "cancel", "Question", "progress"]);
 
-async function invoke<T>(verb: "read" | WriteVerb, body: Payload, signal?: AbortSignal): Promise<T> {
+export async function invoke<T>(verb: "read" | WriteVerb, body: Payload, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/ytasks/${verb}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error?.message || (typeof value.error === "string" ? value.error : `YTasks: HTTP ${response.status}`));
@@ -43,7 +43,7 @@ async function invoke<T>(verb: "read" | WriteVerb, body: Payload, signal?: Abort
 const boardPeriod = (page: TaskBoard) => page.tasks.some(task => task.dispatchAt) ? 450 : 1800;
 const cardPeriod = (detail: TaskDetail) => detail.task.dispatchAt ? 450 : 1800;
 
-function useRead<T>(body: Payload | null, version = 0, period: number | ((value: T) => number) = 1800, keepPrevious = false,
+export function useRead<T>(body: Payload | null, version = 0, period: number | ((value: T) => number) = 1800, keepPrevious = false,
   read?: (body: Payload, signal: AbortSignal) => Promise<T>) {
   const key = body ? JSON.stringify(body) : "";
   const [state, setState] = useState<{ key: string; data?: T; error?: string }>({ key: "" });
@@ -70,7 +70,7 @@ function useRead<T>(body: Payload | null, version = 0, period: number | ((value:
   return state.key === key || keepPrevious && key ? state : { key };
 }
 
-function useAction() {
+export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
@@ -101,7 +101,7 @@ function QuickMark() {
   return <Zap className="ytasks-quick" size={15} fill="currentColor" role="img" aria-label="Быстрое поручение"><title>Быстрое поручение</title></Zap>;
 }
 
-const deliveryReasons: Record<string, string> = {
+export const deliveryReasons: Record<string, string> = {
   folder_access: "Нужно проверить доверие к папке",
   starting_without_pid: "Не подтверждён процесс консоли",
   foreign_draft: "В поле ввода есть другой текст",
@@ -148,7 +148,7 @@ export function YTasksRecent({ consoleId, occupancy = "unknown", onOpen }: { con
   </section>;
 }
 
-function ChatFields({ value, change }: { value: ChatDestination; change: (target: ChatDestination) => void }) {
+export function ChatFields({ value, change }: { value: ChatDestination; change: (target: ChatDestination) => void }) {
   const [targets, setTargets] = useState<ChatTargets>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -202,7 +202,7 @@ function AcceptanceButton({ control, disabled, onAction }: {
   </button>;
 }
 
-function AcceptActionMenu({ task, action, refresh }: {
+export function AcceptActionMenu({ task, action, refresh }: {
   task: TaskRow; action: ReturnType<typeof useAction>; refresh: () => void;
 }) {
   const [created, setCreated] = useState<number>();
@@ -315,7 +315,8 @@ function DraftActions({ task, action, refresh }: {
 }
 
 const readUpdate = (after: number, signal: AbortSignal) => invoke<UpdatePage>("read", { view: "updates", after, timeoutMs: 55000 }, signal);
-const alertLabels = {
+export const useBoardAlerts = () => useTaskAlerts(readUpdate);
+export const alertLabels = {
   off: ["Оповестить", "Без звука. Включить однократное оповещение"],
   once: ["Один раз", "Однократно. Включить повтор каждые 5 минут в течение часа"],
   repeat: ["Каждые 5 мин", "Каждые 5 минут в течение часа. Выключить оповещение"]
@@ -356,12 +357,12 @@ function AssigneePicker({ choices, selected, select }: {
   </ComboboxProvider>;
 }
 
-export function YTasksBoard({ dialog, consoles, onOpen, onConsole, groupByAssignee = true }: {
+export function YTasksBoard({ dialog, consoles, onOpen, onConsole, groupByAssignee = true, alerts }: {
   consoles: ConsoleTarget[];
+  alerts: ReturnType<typeof useBoardAlerts>;
   dialog: Store; onOpen: (id: number) => void; onConsole: (id: string) => void; groupByAssignee?: boolean;
 }) {
   const columnCount = groupByAssignee ? 5 : 6;
-  const alerts = useTaskAlerts(readUpdate);
   const open = dialog.useState("open");
   const order = React.useMemo(() => new BoardOrder(), [open]);
   const readBoard = React.useCallback(async (body: Payload, signal: AbortSignal) => {

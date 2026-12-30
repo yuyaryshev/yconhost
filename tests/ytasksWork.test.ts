@@ -35,7 +35,7 @@ function fixture(claude = false, receiptDelay = 2500) {
   fs.writeFileSync(config.tokenFile, "test");
   const state = { time: Date.now(), items: [assignment()], status: "Ready", screenId: String(sessionId),
     draft: "", offline: false, duringRead: undefined as (() => void) | undefined,
-    stuck: false, confirmed: false, current: true, receipts: [] as any[] };
+    stuck: false, confirmed: false, current: true, observations: [] as string[], receipts: [] as any[] };
   class Factory extends FakeTerminalFactory {
     override spawn(shell: string, args: string[], opts: { cols: number; rows: number }) {
       const terminal = super.spawn(shell, args, opts);
@@ -74,6 +74,10 @@ function fixture(claude = false, receiptDelay = 2500) {
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     if (String(url).endsWith("/receipt")) {
       const payload = JSON.parse(String(init?.body));
+      if (payload.operation === "observe") {
+        state.observations.push(payload.code);
+        return Response.json({ ok: true });
+      }
       state.receipts.push(payload);
       return Response.json({ ok: true, current: state.current, confirmed: state.confirmed,
         receipt: state.confirmed ? { channel: payload.channel, callId: "read", at: new Date().toISOString() } : null });
@@ -395,12 +399,30 @@ it("rechecks the selected signal before pasting when the service switches format
   expect(f.factory.sessions[0].writes).toEqual(["\x1b[200~" + item.signal + "\x1b[201~", "\r"]);
 });
 
-it("delivers each running wake once with the same credential, never taking ownership of a user run", async () => {
+it("reports a single space as a draft, not a queue, and does not write or spam observations", async () => {
+  const f = fixture();
+  f.manager.start(id);
+  f.state.status = "Working";
+  await f.step();
+  await f.step();
+  f.state.status = "Ready";
+  f.state.draft = " ";
+  await f.step();
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual([]);
+  expect(f.state.draft).toBe(" ");
+  f.state.draft = "";
+  await f.step();
+  expect(f.state.observations).toEqual(["busy", "draft", "ready"]);
+  expect(f.enterCount()).toBe(1);
+});
+
+it.each(["running", "review"])("delivers each %s wake once, never taking ownership of a user run", async status => {
   const f = fixture();
   f.manager.start(id);
   const offer = f.state.items[0];
   await f.step();
-  offer.status = "running";
+  offer.status = status;
   await f.step();
   offer.wakeId = randomUUID();
   f.state.status = "Working";
