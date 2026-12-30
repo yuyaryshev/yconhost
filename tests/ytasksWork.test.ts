@@ -447,18 +447,18 @@ it.each(["running", "review", "waiting"])("delivers each %s wake once, never tak
   expect(f.factory.sessions[0].killed).toBe(false);
 });
 
-it("wakes a sleeping slot only on an explicit running wake, retaining its temporary lifecycle", async () => {
+it.each(["running", "review", "waiting"])("wakes a sleeping slot only on an explicit %s wake, retaining its temporary lifecycle", async status => {
   const f = fixture();
-  const item = assignment("running");
+  const item = assignment(status);
   f.state.items = [item];
   await f.step();
   item.wakeId = "bad-id";
   await f.step();
   item.wakeId = randomUUID();
-  item.status = "waiting";
+  item.status = "blocked";
   await f.step();
   expect(f.factory.sessions).toHaveLength(0);
-  item.status = "running";
+  item.status = status;
   await f.step();
   expect(f.enterCount()).toBe(1);
   f.restart();
