@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import {
   ArrowLeftRight, Bell, BellRing, Bot, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp,
-  CirclePause, Clock3, FileText, Folder, History, List, LoaderCircle, MessageCircleQuestion,
+  CirclePause, Clock3, FileText, Folder, GitBranch, History, List, LoaderCircle, MessageCircleQuestion,
   OctagonAlert, Pause, Play, Plus, Search, Send, Terminal, Undo2, UserRound, X, Zap
 } from "lucide-react";
 import { AcceptActionMenu, alertLabels, deliveryReasons, invoke, useAction, useBoardAlerts, useRead } from "./YTasks.js";
@@ -10,7 +10,7 @@ import { acceptanceControl, boardStart, BoardOrder, duration } from "./ytasksBoa
 import { inWork } from "./ytasksAlerts.js";
 import { conditionText, displayState, groupTasks, isAgent, lanes, placeDrafts, visibilityLabels,
   type Job, type Lane, type Page, type Visibility } from "./ytasksTwoModel.js";
-import { DraftEditor, type LocalDraft } from "./YTasksTwoDraft.js";
+import { DraftEditor, Schedule, validCondition, type LocalDraft } from "./YTasksTwoDraft.js";
 import "./ytasksTwo.css";
 
 type BoardProps = {
@@ -18,6 +18,7 @@ type BoardProps = {
 };
 type Context = Pick<BoardProps, "onOpen" | "alerts"> & {
   page: Page; now: number; refresh: () => void;
+  local: LocalDraft[]; setLocal: React.Dispatch<React.SetStateAction<LocalDraft[]>>;
 };
 
 const states: Record<string, [string, typeof Check]> = {
@@ -47,6 +48,8 @@ function Left({ lane, ctx, toggleAsk }: { lane: Lane; ctx: Context; toggleAsk: (
     : wait?.reason === "AnotherTask" ? "Зависит от №" + wait.dependsOn : undefined;
   const answer = job.questions?.filter(q => q.author.id === "owner" && q.answer).at(-1);
   const review = job.status === "review";
+  const [schedule, configure] = useState<Job["startCondition"]>();
+  const canSchedule = job.status === "queued" && job.allowedActions.includes("setStartCondition");
   async function acceptJob() {
     if (!accept) return;
     await action.send({ action: accept.action, taskId: job.id, expectedRevision: job.revision });
@@ -62,9 +65,19 @@ function Left({ lane, ctx, toggleAsk }: { lane: Lane; ctx: Context; toggleAsk: (
     </div>
     <div className="two-line">
       <button className="two-title" onClick={() => ctx.onOpen(job.id)}>{job.title}</button>
+      {canSchedule && <button className="two-icon" aria-label="Изменить условие запуска" title="Изменить условие запуска"
+        onClick={() => configure(schedule === undefined ? job.startCondition ?? null : undefined)}><GitBranch /></button>}
       {(inWork(job.status) || watch) && <button className="two-icon two-bell" data-mode={mode} aria-label={alertLabels[mode][0]} title={alertLabels[mode][1]}
         onClick={() => alerts.cycle(job.id, page.cursor)}>{watch ? <BellRing /> : <Bell />}</button>}
     </div>
+    {canSchedule && schedule !== undefined && <div className="two-line">
+      <Schedule value={schedule} actors={page.actors} change={configure} />
+      <button className="two-icon" title="Сохранить условие" aria-label="Сохранить условие" disabled={action.busy || !validCondition(schedule)}
+        onClick={async () => {
+          if (await action.send({ action: "setStartCondition", taskId: job.id, expectedRevision: job.revision, startCondition: schedule })) configure(undefined);
+          refresh();
+        }}><Check /></button>
+    </div>}
     {note && <div className="two-condition">{note}</div>}
     {reason && <div className={state === "failure" ? "two-error" : "two-muted"}>{reason}</div>}
     {!question && wait?.reason === "Question" && <div className="two-error">{wait.text}</div>}
@@ -87,7 +100,8 @@ function Left({ lane, ctx, toggleAsk }: { lane: Lane; ctx: Context; toggleAsk: (
 
 function Correspondence({ lane, finish }: { lane: Lane; finish: () => void }) {
   const { job, question } = lane;
-  const [text, setText] = useState("");
+  const key = "ytasks2.reply." + job.id + "." + (question?.id ?? "ask");
+  const [text, setText] = useState(() => sessionStorage.getItem(key) ?? "");
   const action = useAction();
   const incoming = question?.allowedActions.includes("answerQuestion");
   const editable = !question || incoming;
@@ -96,15 +110,15 @@ function Correspondence({ lane, finish }: { lane: Lane; finish: () => void }) {
     if (!editable || !text.trim()) return;
     const result = await action.send({ taskId: job.id, expectedRevision: job.revision, text,
       ...(question ? { action: "answerQuestion", questionId: question.id } : { action: "ask" }) });
-    if (result) { setText(""); finish(); }
+    if (result) { sessionStorage.removeItem(key); setText(""); finish(); }
   }
   return <section className="two-card two-linked" data-for={job.id} data-question={question?.id}>
     <span className="two-bridge" aria-hidden="true" />
     <div className="two-line"><MessageCircleQuestion size={17} /><b>{incoming ? "Ответ" : "Вопрос"} · {who.name} · №{job.id}</b>
-      {!question && <button className="two-icon two-push" title="Закрыть вопрос" aria-label="Закрыть вопрос" onClick={finish}><X /></button>}</div>
+      {!question && <button className="two-icon two-push" title="Закрыть вопрос" aria-label="Закрыть вопрос" onClick={() => { sessionStorage.removeItem(key); finish(); }}><X /></button>}</div>
     {editable ? <>
       <textarea autoFocus={!question} value={text} disabled={action.busy} aria-label={incoming ? "Ответ" : "Вопрос"} maxLength={16384}
-        placeholder={incoming ? "Написать ответ…" : "Задать вопрос…"} onChange={e => setText(e.target.value)} />
+        placeholder={incoming ? "Написать ответ…" : "Задать вопрос…"} onChange={e => { setText(e.target.value); sessionStorage.setItem(key, e.target.value); }} />
       <button className="two-icon two-push" title="Отправить" aria-label={incoming ? "Отправить ответ" : "Отправить вопрос"}
         disabled={!text.trim() || action.busy} onClick={send}><Send /></button>
     </> : <span className="two-muted">Ожидается ответ · {question.recipient.name}</span>}
@@ -119,15 +133,16 @@ function Project({ project, group, ctx, matches }: {
 }) {
   const [collapsed, collapse] = useState(false);
   const [asking, setAsking] = useState(new Set<number>());
-  const [local, setLocal] = useState<LocalDraft[]>([]);
+  const local = ctx.local.filter(d => d.project === project);
   const [slots, setSlots] = useState(new Map<number, number>());
   const own = lanes(group.own.filter(matches), asking);
   const agents = lanes(group.agents.filter(matches), asking);
   const left = [...own, ...agents];
   const fixed = local.map(d => ({ ...d, job: undefined as Job | undefined }));
   const drafts = group.drafts.filter(matches).sort((a, b) => a.id - b.id);
+  const end = Math.max(left.length, ...local.map(d => d.slot + 1));
   const remote = drafts.map((job, i) => ({
-    key: "draft:" + job.id, slot: slots.get(job.id) ?? left.length + i, job
+    key: "draft:" + job.id, slot: slots.get(job.id) ?? end + i, job
   }));
   const positions = placeDrafts(left, [...fixed, ...remote]);
   const canCreate = ctx.page.allowedActions.includes("create");
@@ -137,35 +152,42 @@ function Project({ project, group, ctx, matches }: {
     setAsking(next);
   }
   function add(slot: number) {
-    setLocal(prev => [...prev, { slot, key: crypto.randomUUID() }]);
+    ctx.setLocal(prev => [...prev, { project, slot, key: "ytasks2.manual." + crypto.randomUUID() }]);
   }
-  const offset = (i: number) => i + 1 + Number(agents.length > 0 && i >= own.length);
+  function remove(key: string) {
+    sessionStorage.removeItem(key);
+    ctx.setLocal(rows => rows.filter(d => d.key !== key));
+  }
+  function position(i: number) {
+    const gridRow = i + 1 + Number(agents.length > 0 && i >= own.length);
+    return { gridRow, order: gridRow };
+  }
   return <section className="two-project" data-project={project}>
     <button className="two-fold" aria-expanded={!collapsed} onClick={() => collapse(!collapsed)}>
       {collapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}<Folder size={16} />{project || "Без проекта"}
       <small>{left.length + drafts.length + local.length}</small>
     </button>
     <div className="two-grid" hidden={collapsed}>
-      {agents.length > 0 && <div className="two-agents" style={{ gridRow: own.length + 1 }}><Bot size={17} /> Задачи агентов <small>{agents.length}</small></div>}
+      {agents.length > 0 && <div className="two-agents" style={{ gridRow: own.length + 1, order: own.length + 1 }}><Bot size={17} /> Задачи агентов <small>{agents.length}</small></div>}
       {left.map((lane, i) => {
         const { job, question, ask } = lane;
         const link = question?.blocking ? "blocking" : question || ask ? "question" : undefined;
-        return <div className="two-pair" data-link={link} key={job.id + ":" + (question?.id ?? "main")} style={{ gridRow: offset(i) }}>
+        return <div className="two-pair" data-link={link} key={job.id + ":" + (question?.id ?? "main")} style={position(i)}>
           <Left lane={lane} ctx={ctx} toggleAsk={() => toggle(job.id, !asking.has(job.id))} />
           {link && <Correspondence lane={lane} finish={() => { if (ask) toggle(job.id, false); ctx.refresh(); }} />}
         </div>;
       })}
       {[...fixed, ...remote].map(({ key, job, slot }) =>
-        <div className="two-right" key={key} style={{ gridRow: offset(positions.positions.get(key)!) }}>
-          <DraftEditor job={job} project={project} actors={ctx.page.actors} now={ctx.now} refresh={ctx.refresh}
-            remove={() => setLocal(rows => rows.filter(d => d.key !== key))}
+        <div className="two-right" key={key} style={position(positions.positions.get(key)!)}>
+          <DraftEditor job={job} localKey={job ? undefined : key} project={project} actors={ctx.page.actors} now={ctx.now} refresh={ctx.refresh}
+            remove={() => remove(key)}
             created={id => {
               setSlots(prev => new Map(prev).set(id, slot));
-              setLocal(rows => rows.filter(d => d.key !== key));
+              remove(key);
               ctx.refresh();
             }} />
         </div>)}
-      {canCreate && positions.blanks.map(i => <button key={"blank:" + i} className="two-blank" style={{ gridRow: offset(i) }}
+      {canCreate && positions.blanks.map(i => <button key={"blank:" + i} className="two-blank" style={position(i)}
         onClick={() => add(i)}><Plus size={18} />Новая задача</button>)}
     </div>
   </section>;
@@ -176,6 +198,8 @@ export function YTasksTwo({ dialog, alerts, onOpen }: BoardProps) {
   const open = dialog.useState("open");
   const [version, bump] = useState(0);
   const [mode, setMode] = useState<Visibility>("issues");
+  const [local, setLocal] = useState<LocalDraft[]>(() => JSON.parse(sessionStorage.getItem("ytasks2.slots") ?? "[]"));
+  useEffect(() => sessionStorage.setItem("ytasks2.slots", JSON.stringify(local)), [local]);
   const [history, setHistory] = useState(false);
   const [project, select] = useState<string | null>(null);
   const [created, create] = useState<string[]>([]);
@@ -202,15 +226,15 @@ export function YTasksTwo({ dialog, alerts, onOpen }: BoardProps) {
   }, [order]);
   const { data, error } = useRead<Page>(open ? { view: "board", doneMode: history ? "all" : "hide" } : null, version, poll, true, read);
   const groups = groupTasks(data?.tasks ?? [], mode);
-  const names = new Set([...groups.keys(), ...created, ...(project === null ? [] : [project])]);
+  const names = new Set([...groups.keys(), ...created, ...local.map(d => d.project), ...(project === null ? [] : [project])]);
   if (!names.size) names.add("");
   const query = search?.trim().toLowerCase();
   const matches = (task: Job) => !query || [task.title, task.description, task.assignee.name, task.reporter.name, "№" + task.id,
     ...(task.questions ?? []).map(q => q.text)].some(s => s?.toLowerCase().includes(query));
-  const ctx = data && { page: data, alerts, onOpen, now, refresh: () => bump(v => v + 1) };
+  const ctx = data && { page: data, alerts, onOpen, now, local, setLocal, refresh: () => bump(v => v + 1) };
   return <Dialog store={dialog} className="ytasks-two" backdrop={<div className="backdrop two-backdrop" />}>
     <header className="two-head">
-      <DialogHeading><span>Y</span> YTasks 2</DialogHeading>
+      <DialogHeading render={<h2 />}><span>Y</span> YTasks 2</DialogHeading>
       <div className="two-filter"><Folder size={18} />
         <select aria-label="Проект" value={project ?? "*"} onChange={e => select(e.target.value === "*" ? null : e.target.value)}>
           <option value="*">Все проекты</option>

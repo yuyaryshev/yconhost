@@ -6,10 +6,10 @@ import { ChatFields, invoke } from "./YTasks.js";
 import { autoConfirmDelay, draftCountdown, newerReceipt } from "./ytasksBoard.js";
 import { conditionText, type Condition, type Job } from "./ytasksTwoModel.js";
 
-export type LocalDraft = { key: string; slot: number };
+export type LocalDraft = { key: string; slot: number; project: string };
 type Fields = { title: string; description: string; assigneeId: string; startCondition: Condition | null };
 type Props = {
-  job?: Job; project: string; actors: TaskActor[]; now: number;
+  job?: Job; localKey?: string; project: string; actors: TaskActor[]; now: number;
   refresh: () => void; remove: () => void; created: (id: number) => void;
 };
 function fields(job?: Job): Fields {
@@ -17,7 +17,7 @@ function fields(job?: Job): Fields {
     startCondition: job?.startCondition ?? null };
 }
 
-function Schedule({ value, actors, change }: { value: Condition | null; actors: TaskActor[]; change: (v: Condition | null) => void }) {
+export function Schedule({ value, actors, change }: { value: Condition | null; actors: TaskActor[]; change: (v: Condition | null) => void }) {
   return <div className="two-line two-schedule">
     <select aria-label="Условие запуска" value={value?.kind ?? ""} onChange={e => {
       const kind = e.target.value;
@@ -40,21 +40,23 @@ function Schedule({ value, actors, change }: { value: Condition | null; actors: 
   </div>;
 }
 
-function validCondition(value: Condition | null) {
+export function validCondition(value: Condition | null) {
   if (!value) return true;
   if (value.kind === "time") return !!value.until;
   if (value.kind === "submitted") return Number.isSafeInteger(value.taskId) && value.taskId > 0;
   return !!value.consoleId;
 }
 
-export function DraftEditor({ job, project, actors, now, refresh, remove, created }: Props) {
+export function DraftEditor({ job, localKey, project, actors, now, refresh, remove, created }: Props) {
+  const [saved] = useState<{ value: Fields; chat: ChatDestination; quick: boolean } | null>(() =>
+    localKey ? JSON.parse(sessionStorage.getItem(localKey) ?? "null") : null);
   const [receipt, update] = useState<Job>();
   const task = receipt && (!job || newerReceipt(receipt, job)) ? receipt : job;
-  const [edit, setEdit] = useState<Fields>();
+  const [edit, setEdit] = useState<Fields | undefined>(saved?.value);
   const [description, describe] = useState(!!job?.description);
   const [schedule, configure] = useState(false);
-  const [quick, setQuick] = useState(false);
-  const [chat, changeChat] = useState<ChatDestination>({ mode: "new" });
+  const [quick, setQuick] = useState(saved?.quick ?? false);
+  const [chat, changeChat] = useState<ChatDestination>(saved?.chat ?? { mode: "new" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const latest = useRef(task);
@@ -65,6 +67,9 @@ export function DraftEditor({ job, project, actors, now, refresh, remove, create
   const attempt = useRef<{ key: string; requestId: string } | undefined>(undefined);
   if (!draft.current && !pending.current && !sending.current) latest.current = task;
   const value = edit ?? fields(task);
+  useEffect(() => {
+    if (localKey && edit && !task) sessionStorage.setItem(localKey, JSON.stringify({ value: edit, chat, quick }));
+  }, [localKey, edit, chat, quick, task]);
   const condition = value.startCondition;
   const allowed = (key: string) => !task || task.allowedActions.includes(key);
   const active = !!task?.autoConfirmAt && !task.dispatchAt;
@@ -73,7 +78,7 @@ export function DraftEditor({ job, project, actors, now, refresh, remove, create
   const editable = allowed("edit") && !task?.dispatchAt && !busy;
   const chatError = value.assigneeId === "chatgpt" && !task ? destinationError(chat) : undefined;
   const valid = !!value.title.trim() && !!value.assigneeId && !chatError && validCondition(condition);
-  const voice = task?.origin === "voice";
+  const voice = task?.origin === "voice" && active;
   const clock = timed ? draftCountdown(deadline, now).padStart(5, "0") : "";
   const progress = Math.max(0, Math.min(100, (1 - (deadline - now) / autoConfirmDelay) * 100));
 
@@ -94,7 +99,7 @@ export function DraftEditor({ job, project, actors, now, refresh, remove, create
   // The first key pauses immediately, even if the new title is temporarily empty.
   async function flush() {
     clearTimeout(timer.current);
-    if (pending.current) await pending.current;
+    while (pending.current) await pending.current;
     const current = latest.current;
     const next = draft.current;
     if (!current || !next) return;
@@ -102,13 +107,15 @@ export function DraftEditor({ job, project, actors, now, refresh, remove, create
     const patch: Record<string, unknown> = {};
     for (const key of Object.keys(initial) as (keyof Fields)[]) {
       if (key === "title" && !next.title.trim() || key === "startCondition" && !validCondition(next.startCondition)) continue;
-      if (JSON.stringify(initial[key]) !== JSON.stringify(next[key])) patch[key] = next[key];
+      const field = key === "title" ? next.title.trim() : next[key];
+      if (JSON.stringify(initial[key]) !== JSON.stringify(field)) patch[key] = field;
     }
     if (current.autoConfirmAt || Object.keys(patch).length) {
       pending.current = write({ action: "edit", ...patch, pauseAutoConfirm: true });
       try { await pending.current; } finally { pending.current = null; }
     }
-    if (draft.current === next && next.title.trim() && validCondition(next.startCondition)) {
+    // The server trims titles. Keep the user's trailing space until the next word.
+    if (draft.current === next && next.title && next.title === next.title.trim() && validCondition(next.startCondition)) {
       draft.current = undefined;
       setEdit(undefined);
     }
@@ -140,7 +147,11 @@ export function DraftEditor({ job, project, actors, now, refresh, remove, create
       } else await flush();
       if (kind === "cancel") await write({ action: "cancel", text: "Черновик удалён" });
       if (kind === "confirm") await write({}, "confirm");
-      if (kind === "reset") await write({ action: "resetAutoConfirm" });
+      if (kind === "reset") {
+        await write({ action: "resetAutoConfirm" });
+        draft.current = undefined;
+        setEdit(undefined);
+      }
       if (kind === "pause") await write({}, "pause-auto-confirm");
     } catch (e) { failed(e as Error); }
     finally {
@@ -157,7 +168,7 @@ export function DraftEditor({ job, project, actors, now, refresh, remove, create
       <select aria-label="Исполнитель" value={value.assigneeId} disabled={!editable || task?.assignee.id === "chatgpt"}
         onChange={e => change({ assigneeId: e.target.value })}>
         <option value="" disabled>Исполнитель</option>
-        {actors.filter(a => a.id !== "symcode_lite" && (!task || a.id !== "chatgpt" || task.assignee.id === a.id))
+        {actors.filter(a => a.id !== "symcode_lite" && (!task || a.id === task.assignee.id || a.id === "owner" || a.id.startsWith("codexes:")))
           .map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
       </select>
       <div className="two-tools">
@@ -166,7 +177,7 @@ export function DraftEditor({ job, project, actors, now, refresh, remove, create
         {allowed("cancel") && <button className="two-icon" title="Удалить черновик" aria-label="Удалить черновик" disabled={busy} onClick={() => submit("cancel")}><X /></button>}
       </div>
     </div>
-    <textarea autoFocus={!job} rows={1} aria-label="Название" disabled={!editable} placeholder="Название задачи" value={value.title} maxLength={250}
+    <textarea autoFocus={!job && !saved} rows={1} aria-label="Название" disabled={!editable} placeholder="Название задачи" value={value.title} maxLength={250}
       onChange={e => change({ title: e.target.value })} />
     {(description || value.description) && <textarea aria-label="Описание" disabled={!editable} placeholder="Описание" rows={2}
       maxLength={16384} value={value.description} onChange={e => change({ description: e.target.value })} />}

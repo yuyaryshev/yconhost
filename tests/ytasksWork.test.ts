@@ -417,7 +417,7 @@ it("reports a single space as a draft, not a queue, and does not write or spam o
   expect(f.enterCount()).toBe(1);
 });
 
-it.each(["running", "review"])("delivers each %s wake once, never taking ownership of a user run", async status => {
+it.each(["running", "review", "waiting"])("delivers each %s wake once, never taking ownership of a user run", async status => {
   const f = fixture();
   f.manager.start(id);
   const offer = f.state.items[0];

@@ -28,8 +28,9 @@ type Journal = { leases: Lease[]; consumed: string[] };
 type Observation = "starting" | "unknown" | "busy" | "draft" | "ready";
 
 // Follow-ups reuse the agent's delivery credential, not its deduplication key.
+const wakeStatuses = new Set(["running", "review", "waiting"]);
 function signalId(item: Work) {
-  return item.status === "queued" ? item.deliveryId : item.status === "running" || item.status === "review" ? item.wakeId : undefined;
+  return item.status === "queued" ? item.deliveryId : wakeStatuses.has(item.status) ? item.wakeId : undefined;
 }
 
 export function taskSignal(id: string) {
@@ -57,7 +58,7 @@ function snapshot(value: any, now: number) {
     if (!item || typeof item.consoleId !== "string" || !item.consoleId || work.has(item.consoleId)
       || typeof item.sessionId !== "string" || !item.sessionId || !Number.isSafeInteger(item.taskId) || item.taskId < 1
       || typeof item.deliveryId !== "string" || !uuid.test(item.deliveryId) || ids.has(item.deliveryId)
-      || item.wakeId !== undefined && (!["running", "review"].includes(item.status) || typeof item.wakeId !== "string" ||
+      || item.wakeId !== undefined && (!wakeStatuses.has(item.status) || typeof item.wakeId !== "string" ||
         !uuid.test(item.wakeId) || item.wakeId === item.deliveryId || ids.has(item.wakeId))
       || !["queued", "running", "waiting", "blocked", "review"].includes(item.status) || !matchesTaskSignal(item)) {
       throw Error("Invalid YTasks work entry");
