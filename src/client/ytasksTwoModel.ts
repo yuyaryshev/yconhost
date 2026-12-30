@@ -29,13 +29,17 @@ export function isAgent(job: Job) {
   return job.type === "ordinary" && (job.origin === "agent" || !job.origin && job.reporter.id.startsWith("codexes:"));
 }
 
+export function isEditableDraft(job: Job) {
+  return job.type === "ordinary" && job.status === "draft" && !job.dispatchAt;
+}
+
 export function displayState(job: Job) {
-  if (job.deliveryFailure || job.deliveryPhase === "failed" || job.chatgpt?.state === "failed") return "failure";
-  if (job.startPending) return "condition";
+  if (job.deliveryPhase === "failed" || job.chatgpt?.state === "failed") return "failure";
+  if (job.startPending || (job.dispatchAt && job.startCondition)) return "condition";
   if (job.questions?.some(q => !q.answer && q.blocking) || job.blockedBy?.reason === "Question") return "waiting";
-  if (job.isFailure) return "failure";
   if (job.blockedBy) return "condition";
-  if (job.deliveryPhase === "sending") return "sending";
+  if (job.deliveryPhase === "sending" || job.dispatchAt) return "sending";
+  if (job.deliveryFailure || job.isFailure) return "failure";
   return job.status;
 }
 

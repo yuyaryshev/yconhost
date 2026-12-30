@@ -9,7 +9,7 @@ import { conditionText, type Condition, type Job } from "./ytasksTwoModel.js";
 type Fields = { description: string; startCondition: Condition | null };
 type Props = {
   job?: Job; localKey?: string; review?: number; assigneeId: string; actors: TaskActor[]; now: number;
-  reviewTitle?: string;
+  reviewTitle?: string; onDispatch: (job: Job) => void;
   refresh: () => void; onOpen: (id: number) => void; keep: () => void; clear: () => void;
 };
 function fields(job?: Job): Fields {
@@ -85,7 +85,7 @@ function Description({ value, editable, focus, change }: {
     onInput={e => change(descriptionText(e.currentTarget))} />;
 }
 
-export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, actors, now, refresh, onOpen, keep, clear }: Props) {
+export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, actors, now, refresh, onOpen, onDispatch, keep, clear }: Props) {
   const [saved] = useState<{ value: Fields; chat: ChatDestination; quick: boolean; reviewTitle?: string } | null>(() =>
     localKey ? JSON.parse(sessionStorage.getItem(localKey) ?? "null") : null);
   const lastTitle = useRef(saved?.reviewTitle);
@@ -113,8 +113,8 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
   }, [localKey, edit, chat, quick, task, sourceTitle, review]);
   const condition = value.startCondition;
   const allowed = (key: string) => !task || task.allowedActions.includes(key);
-  const active = !!task?.autoConfirmAt && !task.dispatchAt;
-  const deadline = Date.parse(task?.dispatchAt || task?.autoConfirmAt || "");
+  const active = !!task?.autoConfirmAt;
+  const deadline = Date.parse(task?.autoConfirmAt || "");
   const timed = Number.isFinite(deadline);
   const paused = task?.status === "draft" && !timed;
   const editable = allowed("edit") && !task?.dispatchAt && !busy;
@@ -133,7 +133,8 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
     const result = await invoke<TaskDetail>(verb, { ...payload, requestId: attempt.current.requestId });
     attempt.current = undefined;
     latest.current = result.task;
-    update(result.task);
+    if (result.task.dispatchAt) onDispatch(result.task);
+    else update(result.task);
     setError("");
     refresh();
   }
@@ -220,14 +221,14 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
   }
   const canConfirm = allowed("confirm") && !task?.dispatchAt;
   const timerTitle = active ? "Сбросить таймер на 3 минуты" : paused ? "Возобновить таймер на 3 минуты" : "Запустить таймер на 3 минуты";
-  return <article className="two-card two-draft" tabIndex={-1} data-draft={task?.id ?? "new"} data-review={review} data-timed={timed} data-dispatch-at={task?.dispatchAt}>
+  return <article className="two-card two-draft" tabIndex={-1} data-draft={task?.id ?? "new"} data-review={review} data-timed={timed}>
     {paused && <span className="two-arrow two-paused" role="img" aria-label="Автоподтверждение на паузе" title="Автоподтверждение на паузе"><Pause fill="currentColor" /></span>}
     {timed && <button type="button" className="two-arrow" aria-label={"Подтвердить задачу №" + task?.id}
       title="Подтвердить сейчас" disabled={!canConfirm || busy || !valid} onClick={event => {
         event.currentTarget.closest("article")?.focus({ preventScroll: true });
         void submit("confirm");
       }}>
-      <span style={{ "--progress": (task?.dispatchAt ? 100 : progress) + "%" } as React.CSSProperties} />
+      <span style={{ "--progress": progress + "%" } as React.CSSProperties} />
     </button>}
     {review && sourceTitle && <button className="two-continuation" onClick={() => onOpen(review)}>Новые задачи в продолжение к {sourceTitle}</button>}
     <div className="two-draft-flow">
@@ -246,7 +247,7 @@ export function DraftEditor({ job, localKey, review, reviewTitle, assigneeId, ac
       {voice && <Mic size={16} />}
       {task.quick && <Zap size={15} aria-label="Быстрое поручение" />}
       <button className="two-id" onClick={() => onOpen(task.id)}>№{task.id}</button>
-      {timed && <time className="two-deadline" title={new Date(deadline).toLocaleString("ru")}><Clock3 size={15} /> {task.dispatchAt ? "Отправляется" : "Отправка через"} {clock}</time>}
+      {timed && <time className="two-deadline" title={new Date(deadline).toLocaleString("ru")}><Clock3 size={15} /> Отправка через {clock}</time>}
     </div>}
     {tooLong && <div className="two-error" role="alert">Описание превышает лимит {descriptionLimit} символов.</div>}
     {!task && assigneeId === "chatgpt" && <ChatFields value={chat} change={changeChat} />}

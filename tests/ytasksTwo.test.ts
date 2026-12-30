@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { conditionText, displayState, groupTasks, lanes, placeDispatched, stackLayout, visible, type Job, type Question } from "../src/client/ytasksTwoModel.js";
+import { conditionText, displayState, groupTasks, isEditableDraft, lanes, placeDispatched, stackLayout, visible, type Job, type Question } from "../src/client/ytasksTwoModel.js";
 
 const owner = { id: "owner", name: "Юрий", consoleId: null };
 const worker = { id: "codexes:worker", name: "Таня", consoleId: "worker" };
@@ -82,4 +82,27 @@ it("distinguishes waiting for an agent or a condition, a technical handoff, and 
   expect(displayState(task(2, { status: "done" }))).toBe("done");
   expect(conditionText({ kind: "submitted", taskId: 5 }, [])).toContain("№5");
   expect(conditionText({ kind: "free", consoleId: worker.consoleId }, [worker])).toContain(worker.name);
+});
+
+it("moves the confirmed draft left on dispatchAt, without simulating delivery before a start condition", () => {
+  const draft = task(42, { status: "draft", autoConfirmAt: "2030-01-01T00:00:00Z" });
+  const batch = { ...draft, dispatchAt: "2030-01-01T00:00:03Z" };
+  expect(isEditableDraft(draft)).toBe(true);
+  expect(isEditableDraft(batch)).toBe(false);
+  expect(displayState(batch)).toBe("sending");
+  expect(displayState({ ...batch, startCondition: { kind: "free", consoleId: "other" } })).toBe("condition");
+});
+
+it("uses the server delivery phase, preserves actual waits, and clears the failure after a late receipt", () => {
+  const sent = task(9, { status: "queued", deliveryPhase: "sending", origin: "agent" });
+  const failure = { code: "read_timeout", at: "2026-12-30T12:00:00Z" };
+  expect(displayState({ ...sent, deliveryFailure: failure })).toBe("sending");
+  expect(visible(sent, "issues")).toBe(false);
+  expect(displayState({ ...sent, deliveryPhase: "queued", deliveryReason: "Исполнитель занят" })).toBe("queued");
+  expect(displayState({ ...sent, status: "waiting", questions: [{ ...ask(1), blocking: true }] })).toBe("waiting");
+  expect(displayState({ ...sent, blockedBy: { reason: "AnotherTask", dependsOn: 111 } })).toBe("condition");
+  const failed = { ...sent, deliveryPhase: "failed" as const, deliveryFailure: failure };
+  expect(displayState(failed)).toBe("failure");
+  expect(visible(failed, "issues")).toBe(true);
+  expect(displayState({ ...failed, deliveryPhase: null, deliveryFailure: null, status: "running" })).toBe("running");
 });

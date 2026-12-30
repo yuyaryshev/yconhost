@@ -2,14 +2,14 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { Combobox, ComboboxItem, ComboboxPopover, ComboboxProvider, Dialog, DialogDismiss, DialogHeading, useDialogStore } from "@ariakit/react";
 import {
   ArrowLeftRight, Bell, BellRing, Bot, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp,
-  CirclePause, Clock3, FileText, Folder, GitBranch, History, List, LoaderCircle, MessageCircleQuestion,
+  CirclePause, Clock3, FileText, Folder, GitBranch, History, List, Mail, MessageCircleQuestion,
   ExternalLink, OctagonAlert, Pause, Play, Plus, Search, Send, Undo2, X, Zap
 } from "lucide-react";
 import { AcceptActionMenu, alertLabels, deliveryReasons, invoke, useAction, useBoardAlerts, useRead } from "./YTasks.js";
 import { acceptanceControl, acceptanceDelay, boardStart, BoardOrder, doneLabel, duration, newerReceipt, nextMode,
   type ConsoleTarget, type DoneMode } from "./ytasksBoard.js";
 import { inWork } from "./ytasksAlerts.js";
-import { stackLayout, conditionText, displayState, groupTasks, lanes, placeDispatched, visibilityLabels,
+import { stackLayout, conditionText, displayState, groupTasks, isEditableDraft, lanes, placeDispatched, visibilityLabels,
   type Job, type Lane, type Page, type Visibility } from "./ytasksTwoModel.js";
 import { DraftEditor, Schedule, validCondition } from "./YTasksTwoDraft.js";
 import "./ytasksTwo.css";
@@ -27,7 +27,7 @@ type Context = Pick<BoardProps, "onOpen" | "alerts" | "onConsole"> & {
 const states: Record<string, [string, typeof Check]> = {
   running: ["В работе", Play], review: ["Готово", CircleCheck], done: ["Принято", Check],
   waiting: ["Ждёт ответа", Pause], failure: ["Заблокировано", OctagonAlert], blocked: ["Заблокировано", OctagonAlert],
-  queued: ["В очереди", List], sending: ["Передача", LoaderCircle], condition: ["Ждёт условия", Clock3],
+  queued: ["В очереди", List], sending: ["Доставка…", Mail], condition: ["Ждёт условия", Clock3],
   draft: ["Черновик", CirclePause], cancelled: ["Отменено", X]
 };
 
@@ -46,10 +46,10 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
   const remaining = job.acceptAt ? Math.max(0, Math.min(acceptanceDelay, Date.parse(job.acceptAt) - now)) : null;
   const undo = review ? "Отменить приёмку" : "Отменить закрытие";
   const deadline = job.acceptAt ? new Date(job.acceptAt).toLocaleString("ru") : "";
-  const reason = job.deliveryReason || (job.deliveryFailure && (deliveryReasons[job.deliveryFailure.code] || job.deliveryFailure.code))
+  const reason = state === "sending" ? null : job.deliveryReason || (job.deliveryFailure && (deliveryReasons[job.deliveryFailure.code] || job.deliveryFailure.code))
     || job.chatgpt?.detail;
   const wait = job.blockedBy;
-  const note = job.startPending && job.startCondition ? conditionText(job.startCondition, page.actors)
+  const note = (job.startPending || job.dispatchAt) && job.startCondition ? conditionText(job.startCondition, page.actors)
     : wait?.reason === "Time" ? conditionText({ kind: "time", until: wait.until }, page.actors)
     : wait?.reason === "AnotherTask" ? "Зависит от №" + wait.dependsOn : undefined;
   const answer = job.questions?.filter(q => q.author.id === "owner" && q.answer).at(-1);
@@ -64,11 +64,14 @@ function Left({ lane, ctx, toggleAsk, follow }: { lane: Lane; ctx: Context; togg
   const check = accept && <button className="two-icon two-good" aria-label={accept.deadline ? undo : accept.label}
     title={accept.deadline ? undo + " до " + deadline : accept.label} disabled={action.busy || remaining === 0}
     onClick={acceptJob}>{accept.deadline ? <Undo2 /> : <Check />}</button>;
-  return <article className="two-card two-job" data-task={job.id} data-state={state}>
+  return <article className="two-card two-job" data-task={job.id} data-state={state} data-dispatch-at={job.dispatchAt}>
     <div className="two-line two-meta">
       <button className="two-id" onClick={() => ctx.onOpen(job.id)}>№{job.id}</button>
       {job.quick && <Zap size={14} aria-label="Быстрое поручение" />}
       <span className="two-actor"><span>от:</span> {job.reporter.name}</span>
+      {job.dispatchAt && <time title={new Date(job.dispatchAt).toLocaleString("ru")}>
+        Отправка через {Math.max(0, Math.ceil((Date.parse(job.dispatchAt) - now) / 1000))} с
+      </time>}
       {since && <time title={new Date(since).toLocaleString("ru")}>с {boardStart(since, now)} · {duration(since, job.completedAt ? Date.parse(job.completedAt) : now)}</time>}
       <span className="two-status">{label} <Icon size={16} /></span>
     </div>
@@ -172,7 +175,7 @@ function Category({ id, name, jobs, ctx, canCreate, consoleId, compose }: {
 }) {
   const [collapsed, collapse] = useState(false);
   const [asking, setAsking] = useState(new Set<number>());
-  const drafts = jobs.filter(job => job.status === "draft" && job.type === "ordinary");
+  const drafts = jobs.filter(isEditableDraft);
   const left = lanes(jobs.filter(job => !drafts.includes(job)), asking);
   const prefix = "ytasks2.compose." + id + ".";
   // Storage enumeration order is unspecified. The original single-editor
@@ -197,7 +200,7 @@ function Category({ id, name, jobs, ctx, canCreate, consoleId, compose }: {
   function editor(localKey?: string, review?: number, job?: Job) {
     return <DraftEditor key={localKey ?? "draft:" + job!.id} job={job} localKey={localKey} review={review} assigneeId={id}
       reviewTitle={review ? jobs.find(task => task.id === review)?.title : undefined}
-      actors={ctx.page.actors} now={ctx.now} refresh={ctx.refresh} onOpen={ctx.onOpen}
+      actors={ctx.page.actors} now={ctx.now} refresh={ctx.refresh} onOpen={ctx.onOpen} onDispatch={ctx.receipt}
       keep={() => ctx.rememberCategory(id, true)}
       clear={() => {
         if (localKey) sessionStorage.removeItem(localKey);
@@ -278,8 +281,8 @@ function Recipient({ page, consoles, pick }: { page: Page; consoles: ConsoleTarg
   </ComboboxProvider>;
 }
 
-function transferDrafts(root: HTMLElement, page: Page, order: BoardOrder) {
-  const active = new Set(page.tasks.filter(job => job.status !== "draft").map(job => job.id));
+function transferDrafts(root: HTMLElement, tasks: Job[], order: BoardOrder) {
+  const active = new Set(tasks.filter(job => !isEditableDraft(job)).map(job => job.id));
   let ids: number[] | undefined;
   let focus: number | undefined;
   for (const section of Array.from(root.querySelectorAll<HTMLElement>(".two-project"))) {
@@ -296,14 +299,13 @@ function transferDrafts(root: HTMLElement, page: Page, order: BoardOrder) {
     })));
   }
   if (!ids) return;
-  const rank = new Map(ids.map((id, i) => [id, i]));
   order.ids.clear();
   for (const id of ids) order.ids.add(id);
-  page.tasks.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
   return focus;
 }
 
-const poll = (page: Page) => page.tasks.some(job => job.dispatchAt || job.acceptAt) ? 450 : 2000;
+const poll = (page: Page) => page.tasks.some(job => job.dispatchAt || job.acceptAt) ? 450
+  : page.tasks.some(job => job.deliveryPhase === "sending") ? 800 : 2000;
 export function YTasksTwo({ dialog, alerts, onOpen, consoles, onConsole }: BoardProps) {
   const open = dialog.useState("open");
   const [version, bump] = useState(0);
@@ -339,7 +341,7 @@ export function YTasksTwo({ dialog, alerts, onOpen, consoles, onConsole }: Board
     page.tasks = [...new Map(page.tasks.map(t => [t.id, t])).values()];
     if (!signal.aborted) {
       order.remember(page);
-      if (content.current) focus.current = transferDrafts(content.current, page, order);
+      if (content.current) focus.current = transferDrafts(content.current, page.tasks, order);
     }
     return page;
   }, [order]);
@@ -347,14 +349,18 @@ export function YTasksTwo({ dialog, alerts, onOpen, consoles, onConsole }: Board
   useLayoutEffect(() => {
     if (focus.current) content.current?.querySelector<HTMLElement>('[data-task="' + focus.current + '"] .two-title')?.focus({ preventScroll: true });
     focus.current = undefined;
-  }, [data]);
+  }, [data, receipts]);
   const query = search?.trim().toLowerCase();
   const matches = (task: Job) => !query || [task.title, task.description, task.project, task.assignee.name, task.reporter.name, "№" + task.id,
     ...(task.questions ?? []).map(q => q.text)].some(s => s?.toLowerCase().includes(query));
-  const groups = groupTasks(data?.tasks.map(row => {
-    const receipt = receipts.get(row.id);
-    return receipt && newerReceipt(receipt, row) ? receipt : row;
-  }).filter(matches) ?? [], mode, order);
+  const tasks = useMemo(() => {
+    const rank = new Map(Array.from(order.ids, (id, i) => [id, i]));
+    return (data?.tasks ?? []).map(row => {
+      const receipt = receipts.get(row.id);
+      return receipt && newerReceipt(receipt, row) ? receipt : row;
+    }).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  }, [data, order, receipts]);
+  const groups = groupTasks(tasks.filter(matches), mode, order);
   const choices = new Map(data?.actors.filter(a => a.id !== "symcode_lite").map(a => [a.id, a.name]));
   const available = new Set(consoles.map(c => c.id));
   const links = new Map(data?.actors.filter(a => a.consoleId && available.has(a.consoleId)).map(a => [a.id, a.consoleId!]));
@@ -366,7 +372,13 @@ export function YTasksTwo({ dialog, alerts, onOpen, consoles, onConsole }: Board
     if (choices.has(key) && !groups.ordinary.has(key) && !query) groups.ordinary.set(key, []);
   }
   const ctx = data && { page: data, alerts, onOpen, onConsole, now, refresh: () => bump(v => v + 1),
-    receipt: (task: Job) => setReceipts(prev => new Map(prev).set(task.id, task)),
+    receipt: (task: Job) => {
+      // A batch receipt moves the card immediately, before the next board poll.
+      if (task.dispatchAt && content.current) {
+        focus.current = transferDrafts(content.current, tasks.map(t => t.id === task.id ? task : t), order);
+      }
+      setReceipts(prev => new Map(prev).set(task.id, task));
+    },
     rememberCategory: (id: string, active: boolean) => keep(prev => {
       if (prev.has(id) === active) return prev;
       const next = new Set(prev);

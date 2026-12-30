@@ -132,8 +132,14 @@
 .two-card:is([data-state="failure"],[data-state="blocked"],[data-state="waiting"]) .two-status {
   background: #802a38; color: #fff6f7; padding: 2px 7px; border-radius: 4px;
 }
-.two-card[data-state="sending"] .two-status svg { animation: two-spin 1.3s linear infinite; }
-@keyframes two-spin { to { transform: rotate(360deg); } }
+.two-card[data-state="sending"] .two-status { color: var(--info); padding-right: 5px; }
+@media (prefers-reduced-motion: no-preference) {
+  .two-card[data-state="sending"] .two-status svg { animation: two-mail-flight 1.25s ease-in-out infinite; }
+}
+@keyframes two-mail-flight {
+  0%, 100% { transform: translate(-2px, 2px) rotate(-9deg); }
+  50% { transform: translate(5px, -3px) rotate(6deg); }
+}
 .two-card .two-title { flex: 1; text-align: left; font-size: 16px; font-weight: 650; }
 .two-title:hover, .two-result:hover, .ytasks-two .two-id:hover, .two-draft .two-continuation:hover { color: var(--info); }
 .two-questions, .two-tools { gap: 2px; }
@@ -178,15 +184,15 @@
 }
 .two-draft[data-timed="true"] { border-color: color-mix(in srgb,var(--good) 40%,var(--tile)); background: color-mix(in srgb,var(--good) 8%,var(--surface)); }
 .two-deadline { display: flex; align-items: center; gap: 5px; color: var(--good); }
-.two-draft[data-dispatch-at] {
+.two-job[data-dispatch-at] {
   --dispatch-base: var(--tile);
   border-color: var(--warning);
   background-color: color-mix(in srgb, var(--warning) 14%, var(--dispatch-base));
 }
-.two-draft[data-dispatch-at] :is(.two-deadline,.two-arrow) { color: var(--warning); }
+.two-job[data-dispatch-at] .two-meta time { color: var(--warning); }
 .ytasks-two .two-paused { display: grid; place-items: center; }
 @media (prefers-reduced-motion: no-preference) {
-  .two-draft[data-dispatch-at] { animation: ytasks-dispatch 1.2s ease-in-out infinite; }
+  .two-job[data-dispatch-at] { animation: ytasks-dispatch 1.2s ease-in-out infinite; }
 }
 .ytasks-two .two-follow {
   position: relative; height: 34px; width: 50px; border-radius: 5px;
