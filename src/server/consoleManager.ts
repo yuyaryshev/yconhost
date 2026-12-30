@@ -8,7 +8,7 @@ import { compactCardHash, extractCardsFromText, mergeCards } from "./cardExtract
 import { resolveConsoleBackground } from "../shared/colors.js";
 import { matchesTag, normalizeTags } from "../shared/consoleTags.js";
 import { codexComposer, writeConsoleText, type ConsoleWriteResult } from "./consoleInput.js";
-import { confirmFreshFolder, type FirstLaunch } from "./freshProject.js";
+import { confirmLaunchFolder, type FirstLaunch } from "./freshProject.js";
 import type { FolderInfo, FolderItem, FolderCapabilities } from "./folderTypes.js";
 import type { LogStore } from "./logStore.js";
 import type { ConsoleStore } from "./consoleStore.js";
@@ -26,6 +26,7 @@ function hasCodexCommand(record: ConsoleRecord) {
 
 interface ManagedConsole {
   firstLaunch?: FirstLaunch;
+  intervenedRunId?: string;
   activeLaunch?: string;
   record: ConsoleRecord;
   session?: TerminalSession;
@@ -54,6 +55,8 @@ export class ConsoleManager {
   }
 
   private manualInput(id: string) {
+    const item = this.consoles.get(id);
+    if (item) item.intervenedRunId = item.record.runId;
     for (const listener of this.intervention) listener(id);
   }
 
@@ -392,6 +395,28 @@ export class ConsoleManager {
     if (!item.session && !item.record.lastStartedAt) item.firstLaunch = launch;
   }
 
+  async confirmFolder(row: ConsoleRecord, launch: FirstLaunch, authorize?: () => Promise<boolean>) {
+    const { id, runId } = row;
+    const item = this.consoles.get(id);
+    const session = item?.session;
+    if (!item || item.record !== row || !session || !runId || !/^[a-f0-9-]{36}$/i.test(runId)) return;
+    const marker = path.join(this.settings.dataDir, "ytasks-folder-confirmations", runId);
+    const current = () => !this.disposed && this.runtimeAvailable() && !this.inputOperations.has(id) &&
+      this.consoles.get(id) === item && item.session === session && item.intervenedRunId !== runId &&
+      !session.lastInputAt && (!row.lastInputAt || !!row.lastStartedAt && row.lastInputAt < row.lastStartedAt);
+    if (fs.existsSync(marker) || !current()) return;
+    const confirmed = await confirmLaunchFolder(launch, row, session, current, () => {
+      // Both policies reserve the same run before Enter, even across HTTP restarts.
+      fs.mkdirSync(path.dirname(marker), { recursive: true });
+      try { fs.writeFileSync(marker, id, { flag: "wx", mode: 0o600 }); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") return false; throw error; }
+      return true;
+    }, authorize);
+    if (confirmed && item.session === session && row.runId === runId && item.intervenedRunId !== runId)
+      row.lastInputAt = session.lastInputAt ?? new Date().toISOString();
+    return confirmed;
+  }
+
   private createManaged(request: ConsoleCreateRequest, startProcess: boolean, save = true): ConsoleRecord {
     const id = request.id ?? crypto.randomUUID();
     const firstLaunch = this.consoles.get(id)?.firstLaunch;
@@ -475,14 +500,8 @@ export class ConsoleManager {
         record.status = session.onReady ? "starting" : "running";
         record.lastStartedAt = new Date().toISOString();
         this.persist();
-        if (firstLaunch) {
-          let interrupted = false;
-          const detach = this.onIntervention(target => { if (target === id) interrupted = true; });
-          void confirmFreshFolder(firstLaunch, record, session, () =>
-            !interrupted && !this.disposed && this.runtimeAvailable() && !this.inputOperations.has(id) &&
-            this.consoles.get(id) === managed && managed.session === session
-          ).catch(() => console.warn("[ytasks] folder confirmation uncertain; no retry", id)).finally(detach);
-        }
+        if (firstLaunch) void this.confirmFolder(record, firstLaunch)
+          .catch(() => console.warn("[ytasks] folder confirmation uncertain; no retry", id));
 
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown terminal spawn error";

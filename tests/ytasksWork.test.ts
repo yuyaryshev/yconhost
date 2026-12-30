@@ -12,6 +12,8 @@ import { FakeTerminalFactory } from "../src/server/terminal.js";
 import { taskSignal, workSession, YTasksWork } from "../src/server/ytasksWork.js";
 import { createApp } from "../src/server/api.js";
 import { ClaudeSessions } from "../src/server/claudeSession.js";
+import * as folders from "../src/server/freshProject.js";
+import { prompt } from "./folderPrompt.fixture.js";
 
 const hour = 3600000;
 const id = "example";
@@ -129,6 +131,64 @@ it.each(["receipt", "cleared", "changed", "manual", "busy", "other session", "wi
     if (mode === "cleared") expect(f.state.receipts.at(-1)).toMatchObject({ channel: "cli", code: "read_timeout" });
   }
 );
+
+function folderFixture(wake = false) {
+  const f = fixture();
+  const row = f.manager.start(id);
+  const screen = prompt(row.cwd, row.runId!);
+  const session = f.factory.sessions[0];
+  const original = folders.confirmLaunchFolder;
+  const verify = vi.fn(async () => true);
+  vi.spyOn(folders, "confirmLaunchFolder").mockImplementation((launch, record, term, current, reserve, authorize) =>
+    original(launch, record, term, current, reserve, authorize, verify));
+  Object.assign(session, { snapshot: async () => screen });
+  const offer = Object.assign(assignment(wake ? "running" : "queued", wake ? randomUUID() : undefined),
+    { autoTrustFolder: true as boolean | undefined });
+  f.state.items = [offer];
+  return { ...f, row, session, screen, offer, verify };
+}
+
+it.each([false, true])("confirms the exact folder once per run before delivery (wake: %s)", async wake => {
+  const f = folderFixture(wake);
+  await f.step();
+  expect(f.verify).toHaveBeenCalledWith(f.row.pid, sessionId);
+  expect(f.session.writes).toEqual(["\r"]);
+  expect(f.state.receipts).toEqual([]);
+  expect(f.control.get(id).binding).toBeFalsy();
+  f.restart();
+  await f.step();
+  expect(f.session.writes).toEqual(["\r"]);
+});
+
+it.each(["withdrawn", "missing flag", "false flag", "changed wake", "other screen", "manual", "pid", "run", "offline"])
+  ("refuses folder confirmation if the final check changes: %s", async mode => {
+    const f = folderFixture(true);
+    let reads = 0;
+    f.state.duringRead = () => {
+      if (++reads !== 2) return;
+      if (mode === "withdrawn") f.state.items = [];
+      if (mode === "missing flag") f.offer.autoTrustFolder = undefined;
+      if (mode === "false flag") f.offer.autoTrustFolder = false;
+      if (mode === "changed wake") f.offer.wakeId = randomUUID();
+      if (mode === "other screen") f.screen.output = "Approve command?";
+      if (mode === "manual") void f.manager.write(id, "x");
+      if (mode === "pid") f.row.pid = 321;
+      if (mode === "run") f.row.runId = randomUUID();
+      if (mode === "offline") f.state.offline = true;
+    };
+    await f.step();
+    expect(reads).toBe(2);
+    expect(f.session.writes).toEqual(mode === "manual" ? ["x"] : []);
+  });
+
+it("reserves before an uncertain Enter and never confirms again on reconnect", async () => {
+  const f = folderFixture();
+  f.session.write = data => { f.session.writes.push(data); throw Error("lost reply"); };
+  await f.step();
+  f.restart();
+  await f.step();
+  expect(f.session.writes).toEqual(["\r"]);
+});
 
 it("reports a folder prompt without submitting it", async () => {
   const f = fixture();

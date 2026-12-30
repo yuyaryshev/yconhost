@@ -17,6 +17,7 @@ const service = "YTasks";
 type Work = {
   consoleId: string; sessionId: string; taskId: number; deliveryId: string; wakeId?: string;
   signal: string; cliSignal?: string; status: "queued" | "running" | "waiting" | "blocked";
+  autoTrustFolder?: boolean;
   deliveryFailure?: { code: string; at: string } | null;
 };
 type Lease = {
@@ -174,14 +175,14 @@ export class YTasksWork {
     return snapshot(await response.json(), this.now());
   }
 
-  private async idleSession(row: ConsoleRecord, nativeId: string, item?: Work) {
+  private async idleSession(row: ConsoleRecord, nativeId: string, onFolder?: () => Promise<void>) {
     const terminal = await this.manager.terminalScreen(row.id, false);
     if (claudeResume(row.command)) {
       if (row.pid && await claudeOccupancy(terminal) === "free") return this.claude.idle(nativeId, row.pid, row.cwd);
       return;
     }
     const screen = await codexComposer(terminal);
-    if (screen.folderAccess && item && !item.deliveryFailure) await this.receipt(item, row, "folder_access");
+    if (screen.folderAccess) { await onFolder?.(); return; }
     if (screen.sessionId === nativeId && composerOccupancy(screen) === "free") return true;
   }
 
@@ -253,10 +254,11 @@ export class YTasksWork {
     }
     if (!pid && row.status === "starting" && !claudeResume(command)) {
       const input = await codexComposer(await this.manager.terminalScreen(id, false));
-      if (input.ready && input.sessionId === nativeId && input.status === "ready") {
+      if (input.folderAccess || input.ready && input.sessionId === nativeId && input.status === "ready") {
         await this.manager.refreshStartingRun(row);
-        if (!row.pid && row.runId === runId && !item.deliveryFailure) await this.receipt(item, row, "starting_without_pid");
-      } else if (input.folderAccess && !item.deliveryFailure) await this.receipt(item, row, "folder_access");
+        if (!row.pid && row.runId === runId && !item.deliveryFailure)
+          await this.receipt(item, row, input.folderAccess ? "folder_access" : "starting_without_pid");
+      }
       return;
     }
     if (!pid) return;
@@ -268,16 +270,29 @@ export class YTasksWork {
       && this.eligible(row, item.sessionId, nativeId) && (lease || !this.control.get(id).binding);
     if (!current()) return;
     const detach = this.manager.onIntervention(target => { if (target === id) interrupted = true; });
-    const stillAssigned = async () => {
+    const stillAssigned = async (requireTrust = false) => {
       const latest = await this.readWork();
       const next = latest.work.get(id);
       if (latest.at < observedAt || next?.status !== item.status || next.wakeId !== item.wakeId || next.taskId !== item.taskId ||
-          next.sessionId !== item.sessionId || next.deliveryId !== item.deliveryId || deliveryText(next, row) !== signal) return false;
+          next.sessionId !== item.sessionId || next.deliveryId !== item.deliveryId || deliveryText(next, row) !== signal ||
+          requireTrust && next.autoTrustFolder !== true) return false;
       observedAt = latest.at;
       return true;
     };
     try {
-      const idle = await this.idleSession(row, nativeId, item);
+      const idle = await this.idleSession(row, nativeId, async () => {
+        if (item.autoTrustFolder === true && resumeTarget(row)?.[1].toLowerCase() === "ycodex" && current()) {
+          const confirmed = await this.manager.confirmFolder(row, {
+            cwd: row.cwd, guid: item.sessionId, command,
+            unchanged: () => !!current() && this.now() - observedAt <= 10_000
+          }, () => stillAssigned(true));
+          if (confirmed) {
+            if (lease && this.leases.get(id) === lease) { lease.lastInputAt = row.lastInputAt; this.save(); }
+            return; // Wait for a new snapshot and an empty Ready composer before delivery.
+          }
+        }
+        if (!item.deliveryFailure && current()) await this.receipt(item, row, "folder_access");
+      });
       if (!idle || !current()) return;
       if (!await stillAssigned() || !current()) return;
       // writeText holds the existing per-console input lock and reads the

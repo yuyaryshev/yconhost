@@ -13,7 +13,8 @@ import { LogStore } from "../src/server/logStore.js";
 import { loadSettings } from "../src/server/settings.js";
 import { FakeTerminalFactory } from "../src/server/terminal.js";
 import { agentCreator } from "../src/server/ytasksAgents.js";
-import { confirmFreshFolder, folderPrompt, freshDirectory } from "../src/server/freshProject.js";
+import { confirmLaunchFolder, folderPrompt, freshDirectory } from "../src/server/freshProject.js";
+import { prompt } from "./folderPrompt.fixture.js";
 import { workSession } from "../src/server/ytasksWork.js";
 import type { runProvider } from "../src/server/agentProviders.js";
 
@@ -61,13 +62,6 @@ function emptyClone(dir: string) {
   return { path: dir, dev: String(dev), ino: String(ino), birthtimeNs: String(birthtimeNs) };
 }
 
-function prompt(cwd: string, runId: string) {
-  const output = ["Folder access", cwd, "", "Trust this folder? Codex can read, edit, and run files here, subject to your permission settings.",
-    "Folder settings can run code automatically, even without a model request. Continue only if you trust these files.",
-    "Your trust decision will be saved.", "› 1. Trust and continue", "2. Back to Agent Command Center", "enter continue · esc back · ctrl+c quit"].join("\r\n");
-  return { cols: 175, rows: 36, runId, output };
-}
-
 it.each([true, false])("keeps fresh-project evidence private and one-shot on owner registration (persistent %s)", async persistent => {
   const f = await fixture();
   const arm = vi.spyOn(f.manager, "expectFreshFolder");
@@ -87,11 +81,11 @@ it.each([true, false])("keeps fresh-project evidence private and one-shot on own
   session.snapshot.mockResolvedValue(screen);
   const terminal = Object.assign(f.factory.sessions[0], session);
   const launch = arm.mock.calls[0][1];
-  await confirmFreshFolder(launch, row, terminal, () => true, async () => true);
+  await confirmLaunchFolder(launch, row, terminal, () => true, () => true, undefined, async () => true);
   expect(session.write.mock.calls).toEqual([["\r"]]);
   session.write.mockClear();
-  await confirmFreshFolder(launch, row, terminal, () => true, async () => false);
-  await confirmFreshFolder(launch, row, terminal, () => true, async () => { row.runId = crypto.randomUUID(); return true; });
+  await confirmLaunchFolder(launch, row, terminal, () => true, () => true, undefined, async () => false);
+  await confirmLaunchFolder(launch, row, terminal, () => true, () => true, undefined, async () => { row.runId = crypto.randomUUID(); return true; });
   expect(session.write).not.toHaveBeenCalled();
   expect(await folderPrompt(screen, projectDir + "-other")).toBe("other");
   expect(await folderPrompt({ ...screen, output: "› user text\r\n" + screen.output }, projectDir)).toBe("other");

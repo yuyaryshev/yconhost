@@ -83,20 +83,20 @@ export async function folderPrompt(screen: TerminalScreen, cwd: string) {
   } finally { terminal.dispose(); }
 }
 
-async function resumeProcess(parent: number, guid: string) {
+async function resumeProcess(parent: number, target: string) {
   if (process.platform !== "win32" || !Number.isSafeInteger(parent) || parent < 1) return false;
   const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
     "Get-CimInstance Win32_Process -Filter \"ParentProcessId=" + parent + "\" | Select-Object ExecutablePath,CommandLine | ConvertTo-Json -Compress"
   ], { windowsHide: true, timeout: 5000 });
   const child = JSON.parse(stdout);
   return /[\\/]ycodex[\\/]current(?:-[\da-f]+)?[\\/]bin[\\/]codex\.exe$/i.test(child?.ExecutablePath) &&
-    /(?:^|\s)resume\s+([\da-f-]{36})(?:\s|$)/i.exec(child.CommandLine)?.[1] === guid;
+    /(?:^|\s)resume\s+"?([\w-]+)"?(?=\s|$)/i.exec(child.CommandLine)?.[1] === target;
 }
 
 export type FirstLaunch = { cwd: string; guid: string; command: string; unchanged: () => boolean };
 
-export async function confirmFreshFolder(launch: FirstLaunch, row: ConsoleRecord, session: TerminalSession,
-  current: () => boolean, verifyProcess = resumeProcess) {
+export async function confirmLaunchFolder(launch: FirstLaunch, row: ConsoleRecord, session: TerminalSession,
+  current: () => boolean, reserve: () => boolean, authorize?: () => Promise<boolean>, verifyProcess = resumeProcess) {
   const { cwd, guid, command, unchanged } = launch;
   const { runId } = row;
   const valid = () => current() && row.runId === runId && row.cwd === cwd && row.sourceKey === guid &&
@@ -105,18 +105,22 @@ export async function confirmFreshFolder(launch: FirstLaunch, row: ConsoleRecord
   if (!runId || !session.snapshot || !valid() || !unchanged()) return;
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline && valid()) {
-    await delay(200);
-    if (!valid() || !row.pid) continue;
+    // A fresh registration watches startup. A work poll already saw Folder access.
+    if (!authorize) await delay(200);
+    if (!valid()) return;
+    if (!row.pid) { if (authorize) return; continue; }
     const screen = await session.snapshot();
     if (screen.runId !== runId) return;
     const prompt = await folderPrompt(screen, cwd);
-    if (prompt === "pending") continue;
+    if (prompt === "pending" && !authorize) continue;
     if (prompt !== "trust" || !valid()) return;
     const pid = row.pid;
     if (!await verifyProcess(pid, guid) || !valid()) return;
+    if (authorize && !await authorize()) return;
     const final = await session.snapshot();
-    if (final.runId !== runId || await folderPrompt(final, cwd) !== "trust" || !valid() || row.pid !== pid || !unchanged()) return;
+    if (final.runId !== runId || await folderPrompt(final, cwd) !== "trust" || !valid() || row.pid !== pid ||
+      !unchanged() || !reserve()) return;
     await session.write("\r");
-    return;
+    return true;
   }
 }
