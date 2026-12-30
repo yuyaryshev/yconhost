@@ -38,7 +38,8 @@ export function displayState(job: Job) {
   if (job.startPending || (job.dispatchAt && job.startCondition)) return "condition";
   if (job.questions?.some(q => !q.answer && q.blocking) || job.blockedBy?.reason === "Question") return "waiting";
   if (job.blockedBy) return "condition";
-  if (job.deliveryPhase === "sending" || job.dispatchAt) return "sending";
+  if (job.dispatchAt) return "queued";
+  if (job.deliveryPhase === "sending") return "sending";
   if (job.deliveryFailure || job.isFailure) return "failure";
   return job.status;
 }

@@ -25,7 +25,7 @@ type Lease = {
   lastInputAt?: string; closeAt?: number; deliveryId: string; writing?: boolean;
 };
 type Journal = { leases: Lease[]; consumed: string[] };
-type Observation = "starting" | "unknown" | "busy" | "draft" | "ready";
+type Observation = "starting" | "unknown" | "busy" | "draft" | "ready" | "sent";
 
 // Follow-ups reuse the agent's delivery credential, not its deduplication key.
 const wakeStatuses = new Set(["running", "review", "waiting"]);
@@ -348,6 +348,8 @@ export class YTasksWork {
         lease.lastInputAt = row.lastInputAt;
         this.save();
       }
+      // Enter reached the terminal. Only the agent's own read confirms receipt.
+      void this.observe(item, row, "sent");
       const inputAt = row.lastInputAt;
       this.watch(item, row, signal, async () => {
         const valid = () => current() && row.lastInputAt === inputAt && (idle === true || idle());

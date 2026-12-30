@@ -107,6 +107,7 @@ it("retries only Enter once for an exact stuck technical prompt and reports a mi
   expect(f.state.receipts.at(-1)).toEqual({ taskId: 1, channel: "mcp", operation: "fail",
     code: "signal_in_composer", deliveryId: offer.deliveryId, wakeId: offer.wakeId });
   expect(f.factory.sessions[0].writes).toEqual(["\x1b[200~" + offer.signal + "\x1b[201~", "\r", "\r"]);
+  expect(f.state.observations.filter(code => code === "sent")).toHaveLength(1);
   f.restart();
   await f.step();
   expect(f.enterCount()).toBe(2);
@@ -254,6 +255,7 @@ it.each([true, false])("delivers Claude CLI only once on a matching idle user ru
   f.restart();
   await f.step();
   expect(f.factory.sessions[0].writes).toEqual(["\x1b[200~" + cli + "\x1b[201~", "\r"]);
+  expect(f.state.observations).toEqual(["busy", "draft", "ready", "sent"]);
   offer.status = "running";
   offer.wakeId = randomUUID();
   await f.step();
@@ -413,7 +415,7 @@ it("reports a single space as a draft, not a queue, and does not write or spam o
   expect(f.state.draft).toBe(" ");
   f.state.draft = "";
   await f.step();
-  expect(f.state.observations).toEqual(["busy", "draft", "ready"]);
+  expect(f.state.observations).toEqual(["busy", "draft", "ready", "sent"]);
   expect(f.enterCount()).toBe(1);
 });
 
@@ -702,6 +704,7 @@ it("does not send Enter after offer withdrawal, or retry after restart even if t
   f.restart();
   await f.step();
   expect(f.factory.sessions[0].writes).toEqual(["\x1b[200~" + offer.signal + "\x1b[201~"]);
+  expect(f.state.observations).not.toContain("sent");
 });
 
 it("preserves historical consumed IDs even without a lease and even if the agent is free", async () => {

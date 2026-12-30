@@ -157,7 +157,14 @@
 }
 .ytasks-two :is(.two-icon,.ytasks-more) svg { width: 18px; height: 18px; }
 .ytasks-two :is(.two-icon,.ytasks-more):not(:disabled):hover { border-color: var(--border-strong); background: var(--surface-bg-hover); }
-.two-icon[aria-pressed="true"], .two-bell:not([data-mode="off"]) { color: var(--warning); }
+.two-icon[aria-pressed="true"], .two-bell[data-mode="once"] { color: var(--warning); }
+.two-bell[data-mode="repeat"] { position: relative; color: var(--danger); }
+.two-bell[data-mode="repeat"]::before, .two-bell[data-mode="repeat"]::after {
+  content: ""; position: absolute; top: 4px; width: 6px; height: 9px;
+  border-left: 2px solid currentColor; border-radius: 50%;
+}
+.two-bell[data-mode="repeat"]::before { left: 2px; transform: rotate(20deg); }
+.two-bell[data-mode="repeat"]::after { right: 2px; transform: scaleX(-1) rotate(20deg); }
 @media (hover: hover) {
   .two-card:not(:hover,:has(:focus-visible),:has([aria-expanded="true"])):not(.two-draft:focus-within,.two-linked:focus-within)
     :is(.two-icon,.ytasks-more,.two-follow) { opacity: 0; }

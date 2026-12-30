@@ -84,12 +84,12 @@ it("distinguishes waiting for an agent or a condition, a technical handoff, and 
   expect(conditionText({ kind: "free", consoleId: worker.consoleId }, [worker])).toContain(worker.name);
 });
 
-it("moves the confirmed draft left on dispatchAt, without simulating delivery before a start condition", () => {
+it("moves the confirmed draft left as queued, not sending, during the dispatch countdown", () => {
   const draft = task(42, { status: "draft", autoConfirmAt: "2030-01-01T00:00:00Z" });
   const batch = { ...draft, dispatchAt: "2030-01-01T00:00:03Z" };
   expect(isEditableDraft(draft)).toBe(true);
   expect(isEditableDraft(batch)).toBe(false);
-  expect(displayState(batch)).toBe("sending");
+  expect(displayState(batch)).toBe("queued");
   expect(displayState({ ...batch, startCondition: { kind: "free", consoleId: "other" } })).toBe("condition");
 });
 
