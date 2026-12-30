@@ -448,7 +448,7 @@ export function YTasksBoard({ dialog, consoles, onOpen, onConsole, groupByAssign
                 const mode = alerts.watches[task.id]?.mode ?? "off";
                 return <tr key={task.id} data-task-id={task.id} data-status={task.status}>
                   <td><button className="ytasks-title-link" onClick={() => onOpen(task.id)}><span>#{task.id}</span>{task.quick && <QuickMark />}{task.title}</button></td>
-                  <td>{task.reporter.name}</td>
+                  <td><ActorLink actor={task.reporter} onConsole={onConsole} /></td>
                   {!groupByAssignee ? <td><ActorLink actor={task.assignee} onConsole={onConsole} /></td> : null}
                   <td><Status task={task} /></td><td><BoardTime task={task} now={now} /></td>
                   <td><div className="ytasks-row-actions">
@@ -572,7 +572,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
         }} /> : null}
       </div> : null}
       {task.chatgpt ? <ChatLink chat={task.chatgpt} /> : null}
-      <dl className="ytasks-facts"><div><dt>Проект</dt><dd>{task.project || "—"}</dd></div><div><dt>Постановщик</dt><dd>{task.reporter.name}</dd></div><div><dt>Исполнитель</dt><dd><ActorLink actor={task.assignee} onConsole={onConsole} /></dd></div></dl>
+      <dl className="ytasks-facts"><div><dt>Проект</dt><dd>{task.project || "—"}</dd></div><div><dt>Постановщик</dt><dd><ActorLink actor={task.reporter} onConsole={onConsole} /></dd></div><div><dt>Исполнитель</dt><dd><ActorLink actor={task.assignee} onConsole={onConsole} /></dd></div></dl>
       {task.phase || link ? <div className="ytasks-lite">{task.phase ? <span>{task.phase}</span> : null}{link ? <a href={link} target="_blank" rel="noopener noreferrer">Открыть в Symcode Lite</a> : null}</div> : null}
       <section className="ytasks-section">
         {edit ? <form className="ytasks-edit" onSubmit={event => { event.preventDefault(); void saveEdit(); }}>

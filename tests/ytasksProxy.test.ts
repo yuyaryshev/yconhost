@@ -42,6 +42,28 @@ async function listen(app: express.Express) {
   return "http://127.0.0.1:" + (server.address() as AddressInfo).port;
 }
 
+it("preserves distinct agent and owner reporters for siblings on the board and in cards", async () => {
+  const upstream = express().use(express.json());
+  const endpoint = "/api/ytasks/read";
+  const assignee = { id: "codexes:b", name: "Bravo", consoleId: "b" };
+  const tasks = [
+    { id: 2, parentId: 1, assignee, reporter: { id: "codexes:a", name: "Alfa", consoleId: "a" } },
+    { id: 3, parentId: 1, assignee, reporter: { id: "owner", name: "Owner", consoleId: null } }
+  ];
+  upstream.post(endpoint, (req, res) => {
+    res.json(req.body.view === "board" ? { tasks } : { task: tasks.find(t => t.id === req.body.taskId) });
+  });
+  const proxy = express().use(express.json());
+  installYTasksProxy(proxy, config(await listen(upstream)));
+  const origin = await listen(proxy);
+  const read = async (body: object) => (await fetch(origin + endpoint, {
+    method: "POST", headers: { origin, "sec-fetch-site": "same-origin", "content-type": "application/json" },
+    body: JSON.stringify(body)
+  })).json();
+  expect(await read({ view: "board" })).toEqual({ tasks });
+  for (const task of tasks) expect(await read({ view: "task", taskId: task.id })).toEqual({ task });
+});
+
 it("closes the upstream updates poll when its HTTP client disconnects", async () => {
   const upstream = express().use(express.json());
   const endpoint = "/api/ytasks/read";
