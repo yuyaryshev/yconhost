@@ -126,8 +126,9 @@ export class YTasksTechnical {
     if (saved || item.status === "running") {
       if (!entry.nextRun || entry.nextRun !== row.runId || entry.nextRun === entry.previousRun || !bound())
         return finish("unconfirmed", "Нельзя подтвердить прежнюю попытку. Повторный запуск запрещён.");
-      const screen = await this.ready(row, item);
-      if (screen && bound() && row.runId === entry.nextRun && row.pid && row.pid !== entry.previousPid &&
+      const screen = await this.ready(row, item).catch(() => undefined);
+      if (screen && bound() && this.manager.canRestartForTask(row) &&
+        row.runId === entry.nextRun && row.pid && row.pid !== entry.previousPid &&
         (operation.kind === "restart" || [operation.model, entry.modelName].some(name => name && name.toLowerCase() === screen.model?.toLowerCase()))) {
         return finish("done", "Сессия " + sessionId + " готова, PID " + row.pid +
           (operation.kind === "changeModel" ? ", модель " + operation.model : ""));
@@ -142,6 +143,7 @@ export class YTasksTechnical {
     const launch = plan(row, item);
     if (!launch) return finish("failed", "Не поддерживается команда запуска или модель отсутствует в каталоге CLI.");
     const { lastInputAt, command, cwd, shell } = row;
+    const args = JSON.stringify(row.args);
     let interrupted = false;
     const detach = this.manager.onIntervention(id => { if (id === consoleId) interrupted = true; });
     const unchanged = () => {
@@ -150,7 +152,7 @@ export class YTasksTechnical {
       return !interrupted && this.now() - at <= 10_000 && (!view.binding || own) && !view.disconnected &&
         !row.nativeCli?.visible && bound() && this.manager.canRestartForTask(row) &&
         row.pid === entry.previousPid && row.runId === entry.previousRun && row.lastInputAt === lastInputAt &&
-        row.command === command && row.cwd === cwd && row.shell === shell;
+        row.command === command && row.cwd === cwd && row.shell === shell && JSON.stringify(row.args) === args;
     };
     try {
       if (!unchanged() || !await this.ready(row, item) || !unchanged()) return;
@@ -167,17 +169,27 @@ export class YTasksTechnical {
     } finally { detach(); }
   }
 
+  private async snapshot() {
+    const response = await ytasksRequest(this.config, endpoint);
+    if (!response.ok) throw Error("Technical queue unavailable");
+    const { observedAt, items } = await response.json() as { observedAt: string; items: Item[] };
+    const at = Date.parse(observedAt);
+    if (!Number.isFinite(at) || Math.abs(this.now() - at) > 10_000 || !Array.isArray(items) || !items.every(valid) ||
+        new Set(items.map(i => i.consoleId)).size !== items.length || new Set(items.map(i => i.operationId)).size !== items.length)
+      throw Error("Invalid technical queue");
+    return { at, items };
+  }
+
+  async pending(consoleId: string) {
+    return (await this.snapshot()).items.some(item => item.consoleId === consoleId);
+  }
+
   async poll(leases?: ReadonlyMap<string, { runId: string }>, restarted?: OnRestart) {
     if (this.polling || this.stopped) return;
     this.polling = true;
     try {
-      const response = await ytasksRequest(this.config, endpoint);
-      if (!response.ok) return;
-      const { observedAt, items } = await response.json() as { observedAt: string; items: Item[] };
-      const at = Date.parse(observedAt);
-      if (this.stopped || !this.manager.runtimeAvailable() || !Number.isFinite(at) || Math.abs(this.now() - at) > 10_000 ||
-          !Array.isArray(items) || !items.every(valid) || new Set(items.map(i => i.consoleId)).size !== items.length ||
-          new Set(items.map(i => i.operationId)).size !== items.length) return;
+      const { at, items } = await this.snapshot();
+      if (this.stopped || !this.manager.runtimeAvailable()) return;
       for (const item of items) {
         const row = this.manager.list().find(r => r.id === item.consoleId);
         if (this.stopped) return;

@@ -862,6 +862,7 @@ export class ConsoleManager {
     const item = this.consoles.get(record.id);
     return !this.disposed && this.runtimeAvailable() && item?.record === record && !!item.session &&
       !this.inputOperations.has(record.id) && record.runtimeConnected !== false &&
+      item.session.pid === record.pid && item.session.position?.runId === record.runId &&
       (record.status === "running" || record.status === "ready") && !!record.runId && !!record.pid;
   }
 

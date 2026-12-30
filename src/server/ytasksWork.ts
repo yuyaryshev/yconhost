@@ -399,13 +399,22 @@ export class YTasksWork {
     if (!idle || !owns() || this.now() - this.lastSnapshot > 10_000) return;
     // Recheck the assignment and local intervention after reading the screen.
     let latest;
-    try { latest = await this.readWork(); }
+    try {
+      latest = await this.readWork();
+      // A technical head is deliberately absent from the ordinary queue.
+      if (await this.technical?.pending(id)) {
+        lease.closeAt = undefined;
+        this.save();
+        return;
+      }
+    }
     catch {
       lease.closeAt = undefined;
       this.save();
       return;
     }
-    if (latest.at < this.lastSnapshot || !owns() || lease.lastInputAt !== row.lastInputAt) return;
+    if (this.stopped || latest.at < this.lastSnapshot || this.now() - latest.at > 10_000 ||
+        !owns() || lease.lastInputAt !== row.lastInputAt) return;
     if (latest.work.has(id)) {
       lease.closeAt = undefined;
       this.save();
@@ -444,6 +453,7 @@ export class YTasksWork {
         if (lease && lease.runId === old.runId && next.runId) {
           lease.runId = next.runId;
           lease.lastInputAt = next.lastInputAt;
+          lease.closeAt = undefined;
           this.save();
           this.banner(lease);
         }

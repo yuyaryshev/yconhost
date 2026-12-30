@@ -9,11 +9,14 @@ import { LogStore } from "../src/server/logStore.js";
 import { loadSettings } from "../src/server/settings.js";
 import { FakeTerminalFactory } from "../src/server/terminal.js";
 import { YTasksTechnical } from "../src/server/ytasksTechnical.js";
+import { YTasksWork } from "../src/server/ytasksWork.js";
+import { writeAgentJson } from "../src/server/agentFiles.js";
+import { ClaudeSessions } from "../src/server/claudeSession.js";
 
 let cleanup: () => void;
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); cleanup(); });
 
-function fixture(model?: string) {
+function fixture(model?: string, claude = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "technical-"));
   const cfg = { url: "http://127.0.0.1:4349", tokenFile: path.join(dir, "token") };
   fs.writeFileSync(cfg.tokenFile, "test");
@@ -25,8 +28,8 @@ function fixture(model?: string) {
   const id = "fixture", sessionId = randomUUID();
   const item = { consoleId: id, sessionId, taskId: 42, operationId: randomUUID(), status: "queued",
     operation: model ? { kind: "changeModel", model } : { kind: "restart" } };
-  const state = { now: Date.now(), status: "Ready", draft: "", model: "old", sessionId, stale: false,
-    intercept: async (_phase: string) => {}, reports: [] as string[], staleScreen: false };
+  const state = { now: Date.now(), status: "Ready", draft: "", model: "old", sessionId, stale: false, available: true, pending: true,
+    intercept: async (_phase: string) => {}, reports: [] as string[], staleScreen: false, denied: false };
   const launches: string[][] = [];
   class Factory extends FakeTerminalFactory {
     override spawn(shell: string, args: string[], options: { cols: number; rows: number }) {
@@ -35,30 +38,44 @@ function fixture(model?: string) {
       const runId = randomUUID();
       return Object.assign(t, { position: { runId, sequence: 0 }, pid: 4000 + launches.length, snapshot: async () => ({
         runId: state.staleScreen ? randomUUID() : runId, cols: 150, rows: 20,
-        output: "\x1bc\x1b[?2004h\x1b[16;1H\u203a " + state.draft + "\x1b[18;1H" + state.model +
+        output: claude ? "\x1bc\x1b[?2004h\x1b[16;1H──────\r\n❯ \r\n──────\r\nClaude\x1b[17;3H" :
+          "\x1bc\x1b[?2004h\x1b[16;1H\u203a " + state.draft + "\x1b[18;1H" + state.model +
           " high \u00b7 folder \u00b7 " + state.sessionId + " \u00b7 " + state.status + "\x1b[16;" + (3 + state.draft.length) + "H"
       }) });
     }
   }
   const factory = new Factory();
   const manager = new ConsoleManager(settings, new LogStore(settings), factory);
-  const command = 'cd /d "D:\\repo" && title example && ycodex resume ' + sessionId + ' --model old -c model_reasoning_effort=high';
+  const command = claude ? "claude --resume " + sessionId :
+    'cd /d "D:\\repo" && title example && ycodex resume ' + sessionId + ' --model old -c model_reasoning_effort=high';
   const row = manager.registerConsole({ id, project: settings.codexContexts.projectName, sourceKey: sessionId, sourceValues: {session_id: sessionId},
     name: "fixture", cwd: dir, shell: "cmd.exe", command, start: true });
   const control = new ExternalControl(manager);
   const worker = () => new YTasksTechnical(manager, control, cfg, () => state.now);
   const service = worker();
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    if (String(url).endsWith("/work")) return Response.json({ observedAt: new Date(state.now).toISOString(), items: [] });
     expect(String(url)).toBe(cfg.url + "/internal/yconsole/technical");
-    if (!init?.body) return Response.json({ observedAt: new Date(state.now - (state.stale ? 12000 : 0)).toISOString(), items: [item] });
+    if (!state.available) throw Error("offline");
+    if (!init?.body) return Response.json({ observedAt: new Date(state.now - (state.stale ? 12000 : 0)).toISOString(), items: state.pending ? [item] : [] });
     const payload = JSON.parse(String(init.body));
     state.reports.push(payload.state);
     await state.intercept(payload.state);
+    if (state.denied) return Response.json({ error: "STALE_OPERATION" }, { status: 409 });
     if (payload.state === "running") item.status = "running";
     return Response.json({ ok: true, status: payload.state });
   });
-  cleanup = () => { service.dispose(); control.dispose(); manager.dispose(); fs.rmSync(dir, { recursive: true, force: true }); };
-  return { state, item, manager, service, worker, factory, launches, row, command, control };
+  let leased: YTasksWork | undefined;
+  function lease() {
+    writeAgentJson(path.join(dir, "ytasks-work.json"), { consumed: [], leases: [{
+      consoleId: id, runId: row.runId, deliveryId: randomUUID(), sessionId, nativeId: sessionId, closeAt: state.now
+    }] });
+    leased = new YTasksWork(manager, control, cfg, () => state.now);
+    leased.start(service);
+    return leased;
+  }
+  cleanup = () => { leased?.dispose(); service.dispose(); control.dispose(); manager.dispose(); fs.rmSync(dir, { recursive: true, force: true }); };
+  return { state, item, manager, service, worker, factory, launches, row, command, control, lease };
 }
 
 it("changes only the process model and verifies the replacement after reconnect, without typing", async () => {
@@ -123,6 +140,23 @@ it("does not launch a stopped console", async () => {
   expect(f.launches).toHaveLength(1);
 });
 
+it("requires the matching Claude registry both before restart and on the new PID", async () => {
+  const f = fixture(undefined, true);
+  const idle = vi.spyOn(ClaudeSessions.prototype, "idle").mockResolvedValue(undefined);
+  await f.service.poll();
+  expect(f.state.reports).toEqual([]);
+  idle.mockResolvedValue(() => true);
+  await f.service.poll();
+  expect(f.state.reports).toEqual(["running"]);
+  idle.mockResolvedValue(undefined);
+  await f.service.poll();
+  expect(f.state.reports).toEqual(["running"]);
+  idle.mockResolvedValue(() => true);
+  await f.service.poll();
+  expect(f.state.reports).toEqual(["running", "done"]);
+  expect(idle.mock.calls.map(c => c[1])).toEqual([4001, 4001, 4001, 4002, 4002]);
+});
+
 it("never uses a lost grant as permission to restart", async () => {
   const f = fixture();
   f.state.intercept = async phase => {
@@ -132,6 +166,33 @@ it("never uses a lost grant as permission to restart", async () => {
   await f.worker().poll();
   expect(f.state.reports).toEqual(["running", "unconfirmed"]);
   expect(f.factory.sessions[0].killed).toBe(false);
+});
+
+it("does not touch the console on a stale grant", async () => {
+  const f = fixture();
+  f.state.denied = true;
+  await f.service.poll();
+  expect(f.state.reports).toEqual(["running"]);
+  expect(f.factory.sessions[0].killed).toBe(false);
+});
+
+it("recovers the pre-effect journal without another restart", async () => {
+  const f = fixture();
+  vi.spyOn(f.manager, "restartForTask").mockImplementation(() => { throw Error("lost connection"); });
+  await f.service.poll();
+  await f.worker().poll();
+  expect(f.state.reports).toEqual(["running", "unconfirmed"]);
+  expect(f.manager.restartForTask).toHaveBeenCalledTimes(1);
+});
+
+it("reports a missing screen after restart even if the snapshot transport throws", async () => {
+  const f = fixture();
+  await f.service.poll();
+  vi.spyOn(f.manager, "terminalScreen").mockRejectedValue(Error("offline"));
+  f.state.now += 61000;
+  await f.worker().poll();
+  expect(f.state.reports).toEqual(["running", "unconfirmed"]);
+  expect(f.launches).toHaveLength(2);
 });
 
 it("retries the final report only, including after process loss and stale queued snapshots", async () => {
@@ -155,4 +216,31 @@ it("blocks instead of guessing success or relaunching when the model is not conf
   await f.worker().poll();
   expect(f.state.reports).toEqual(["running", "unconfirmed"]);
   expect(f.launches).toHaveLength(2);
+});
+
+it.each(["unavailable", "blocked", "running", "stale"])("does not expire an idle lease with a %s technical queue", async mode => {
+  const f = fixture();
+  const work = f.lease();
+  if (mode === "unavailable") f.state.available = false;
+  else if (mode === "stale") f.state.stale = true;
+  else f.item.status = mode;
+  await work.poll();
+  expect(f.factory.sessions[0].killed).toBe(false);
+});
+
+it("transfers a lease at its old deadline and grants the replacement a full new hour", async () => {
+  const f = fixture();
+  const work = f.lease();
+  await work.poll();
+  expect(f.factory.sessions).toHaveLength(2);
+  f.state.now += 5000;
+  await work.poll();
+  expect(f.state.reports).toEqual(["running", "done"]);
+  f.state.pending = false;
+  f.state.now += 3599999;
+  await work.poll();
+  expect(f.factory.sessions[1].killed).toBe(false);
+  f.state.now++;
+  await work.poll();
+  expect(f.factory.sessions[1].killed).toBe(true);
 });
