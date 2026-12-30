@@ -12,6 +12,7 @@ import { inWork } from "./ytasksAlerts.js";
 import { stackLayout, conditionText, displayState, groupTasks, isEditableDraft, lanes, placeDispatched, visibilityLabels,
   type Job, type Lane, type Page, type Visibility } from "./ytasksTwoModel.js";
 import { DraftEditor, Schedule, validCondition } from "./YTasksTwoDraft.js";
+import { sendOnEnter } from "./ytasksSend.js";
 import "./ytasksTwo.css";
 import { resultItems } from "../shared/ytasksResultActions.js";
 
@@ -125,7 +126,7 @@ function Correspondence({ lane, finish, onOpen }: { lane: Lane; finish: () => vo
   const editable = !question || incoming;
   const who = incoming && question ? question.author : question?.recipient ?? job.assignee;
   async function send() {
-    if (!editable || !text.trim()) return;
+    if (!editable || action.busy || !text.trim()) return;
     const result = await action.send({ taskId: job.id, expectedRevision: job.revision, text,
       ...(question ? { action: "answerQuestion", questionId: question.id } : { action: "ask" }) });
     if (result) { sessionStorage.removeItem(key); setText(""); finish(); }
@@ -136,11 +137,12 @@ function Correspondence({ lane, finish, onOpen }: { lane: Lane; finish: () => vo
       <b>{incoming ? "Ответ" : "Вопрос"} · {who.name} · <button className="two-id" onClick={() => onOpen(job.id)}>№{job.id}</button></b>
       {editable && <div className="two-tools">
         {!question && <button className="two-icon" title="Закрыть вопрос" aria-label="Закрыть вопрос" onClick={() => { sessionStorage.removeItem(key); finish(); }}><X /></button>}
-        <button className="two-icon two-send" title="Отправить" aria-label={incoming ? "Отправить ответ" : "Отправить вопрос"}
+        <button className="two-icon two-send" title="Отправить (Ctrl+Enter)" aria-keyshortcuts="Control+Enter" aria-label={incoming ? "Отправить ответ" : "Отправить вопрос"}
           disabled={!text.trim() || action.busy} onClick={send}><Send /></button>
       </div>}
     </div>
     {editable ? <textarea autoFocus={!question} value={text} disabled={action.busy} aria-label={incoming ? "Ответ" : "Вопрос"} maxLength={16384}
+        onKeyDown={event => sendOnEnter(event, send)}
         placeholder={incoming ? "Написать ответ…" : "Задать вопрос…"} onChange={e => { setText(e.target.value); sessionStorage.setItem(key, e.target.value); }} />
       : <span className="two-muted">Ожидается ответ · {question.recipient.name}</span>}
     {action.error && <span className="two-error" role="alert">{action.error}</span>}

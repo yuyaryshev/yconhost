@@ -8,6 +8,7 @@ import { acceptanceControl, acceptanceDelay, acceptActionItems, autoConfirmDelay
 import { chatAddress, destinationError, type ChatDestination, type ChatTargets } from "../shared/chatgpt.js";
 import { resultItems } from "../shared/ytasksResultActions.js";
 import { ResultEntries } from "./YTasksResults.js";
+import { sendOnEnter } from "./ytasksSend.js";
 
 type Store = ReturnType<typeof useDialogStore>;
 type Payload = Record<string, unknown>;
@@ -588,7 +589,8 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
     const sendBack = review && task.allowedActions.includes("return");
     if (!accept && !sendBack && !acceptActionItems(task).length && !resultItems(task).length) return null;
     if (sendBack && returnAt === position) return <form className="ytasks-review" onSubmit={event => { event.preventDefault(); void submit("return"); }}>
-      <textarea autoFocus required aria-label="Что доработать" placeholder="Что нужно доработать?" rows={2} readOnly={action.busy} value={comment} onChange={event => setComment(event.target.value)} />
+      <textarea autoFocus required aria-label="Что доработать" placeholder="Что нужно доработать?" rows={2} readOnly={action.busy} value={comment} onChange={event => setComment(event.target.value)}
+        onKeyDown={event => sendOnEnter(event, () => event.currentTarget.form?.requestSubmit())} />
       <button type="submit" className="secondary-button ytasks-return" disabled={action.busy || !comment.trim()}>Вернуть на доработку</button>
       <button type="button" className="secondary-button" disabled={action.busy} onClick={() => setReturnAt(undefined)}>Назад</button>
     </form>;
@@ -656,7 +658,7 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
         </div> : null}
         {chat ? <form className="ytasks-chat" onSubmit={event => { event.preventDefault(); void submit("message"); }}>
           <textarea aria-label="Текст сообщения" placeholder="Написать сообщение..." rows={2} value={draft} readOnly={action.busy} onChange={event => setDraft(event.target.value)}
-            onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!event.repeat) void submit("message"); } }} />
+            onKeyDown={event => sendOnEnter(event, () => submit("message"), true)} />
           <button className="primary-button ytasks-accent" disabled={action.busy || !draft.trim()}>Отправить</button>
         </form> : null}
       </section>
@@ -671,7 +673,8 @@ export function YTasksCard({ dialog, taskId, onConsole, onBack }: { dialog: Stor
         {selected === "AnotherTask" ? <label>Номер задачи<input required min={1} type="number" value={text} onChange={event => setText(event.target.value)} /></label> : null}
         {selected === "Time" ? <label>Местное время<input required type="datetime-local" value={text} onChange={event => setText(event.target.value)} /></label> : null}
         {selected === "progress" ? <div className="ytasks-progress-fields"><label>Сделано<input type="number" min={0} step={1} value={done} required={total !== ""} onChange={event => setDone(event.target.value)} /></label><label>Всего<input type="number" min={done === "" ? 1 : Math.max(1, Number(done))} step={1} value={total} required={done !== ""} onChange={event => setTotal(event.target.value)} /></label></div> : null}
-        {textActions.has(selected) ? <textarea aria-label={selected === "Question" ? "Вопрос" : actionNames[selected]} placeholder={selected === "Question" ? "Ваш вопрос" : actionNames[selected]} required rows={2} value={text} onChange={event => setText(event.target.value)} /> : null}
+        {textActions.has(selected) ? <textarea aria-label={selected === "Question" ? "Вопрос" : actionNames[selected]} placeholder={selected === "Question" ? "Ваш вопрос" : actionNames[selected]} required rows={2} value={text} onChange={event => setText(event.target.value)}
+          onKeyDown={event => sendOnEnter(event, selected === "cancel" ? undefined : () => event.currentTarget.form?.requestSubmit())} /> : null}
         {selected ? <button className="primary-button ytasks-accent" disabled={action.busy}>{actionNames[selected] || blockNames[selected]}</button> : null}
       </form> : null}
       {!edit && action.error ? <p role="alert" className="form-error">{action.error}</p> : null}

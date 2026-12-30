@@ -3,6 +3,7 @@ import { Clock3, GitBranch, Mic, Pause, RotateCw, Send, X, Zap } from "lucide-re
 import type { TaskActor, TaskDetail } from "../shared/ytasks.js";
 import { destinationError, type ChatDestination } from "../shared/chatgpt.js";
 import { ChatFields, invoke } from "./YTasks.js";
+import { sendOnEnter } from "./ytasksSend.js";
 import { autoConfirmDelay, draftCountdown, newerReceipt } from "./ytasksBoard.js";
 import { conditionText, type Condition, type Job } from "./ytasksTwoModel.js";
 
@@ -82,12 +83,7 @@ function Description({ value, editable, focus, change, send }: {
   }, [focus]);
   return <div ref={ref} className="two-description" role="textbox" aria-multiline="true" aria-label="Описание"
     aria-readonly={!editable} contentEditable={editable ? "plaintext-only" : false}
-    onKeyDown={event => {
-      if (!send || event.key !== "Enter" || !event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.nativeEvent.isComposing) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat) send();
-    }}
+    onKeyDown={event => sendOnEnter(event, send)}
     onInput={e => change(descriptionText(e.currentTarget))} />;
 }
 

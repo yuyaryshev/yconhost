@@ -1,5 +1,25 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { sendOnEnter } from "../src/client/ytasksSend.js";
 import { conditionText, displayState, groupTasks, isEditableDraft, lanes, placeDispatched, stackLayout, visible, type Job, type Question } from "../src/client/ytasksTwoModel.js";
+
+it("sends only on the first Ctrl+Enter and keeps plain Enter for multiline editors", () => {
+  const send = vi.fn();
+  const event = { key: "Enter", ctrlKey: true, nativeEvent: { isComposing: false },
+    preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as Parameters<typeof sendOnEnter>[0];
+  sendOnEnter(event, undefined);
+  for (const patch of [{ ctrlKey: false }, { shiftKey: true }, { altKey: true }, { metaKey: true }, { key: "a" }]) {
+    sendOnEnter({ ...event, ...patch }, send);
+  }
+  sendOnEnter({ ...event, nativeEvent: { ...event.nativeEvent, isComposing: true } }, send);
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  sendOnEnter(event, send);
+  sendOnEnter({ ...event, repeat: true }, send);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(event.preventDefault).toHaveBeenCalledTimes(2);
+  expect(event.stopPropagation).toHaveBeenCalledTimes(2);
+  sendOnEnter({ ...event, ctrlKey: false }, send, true);
+  expect(send).toHaveBeenCalledTimes(2);
+});
 
 const owner = { id: "owner", name: "Юрий", consoleId: null };
 const worker = { id: "codexes:worker", name: "Таня", consoleId: "worker" };
