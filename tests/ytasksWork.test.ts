@@ -47,7 +47,7 @@ function fixture(claude = false, receiptDelay = 2500) {
       if (claude) terminal.snapshot = async () => ({ cols: 175, rows: 20, output:
         "\x1bc\x1b[?2004h" + history + "\x1b[16;1H" + "─".repeat(140) +
         "\r\n❯\u00a0" + state.draft + "\r\n" + "─".repeat(140) +
-        "\r\n" + (state.status === "Ready" ? "Claude" : "esc to interrupt") + "\x1b[17;3H" });
+        "\r\n" + (state.status === "Ready" ? "Claude" : "esc to interrupt") + "\x1b[17;" + (state.draft.length + 3) + "H" });
       session.write = data => {
         session.writes.push(data);
         if (data === "\r" && state.stuck) return;
