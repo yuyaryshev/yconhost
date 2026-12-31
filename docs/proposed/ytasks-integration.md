@@ -445,8 +445,23 @@ attemptId совпал с исходным deliveryId. Ручного ввода
 Включение: только HTTP с broker, `YCONHOST_YTASKS_WORK=1`, URL и токен
 прокси. В `<dataDir>/ytasks-work.json` leases содержат только собственные
 временные запуски; consumed общий для обоих путей. Обычные TTL не меняются.
-Допустимы ровно две строки `signal` в `/work` (№41). Вместо `<uuid>` подставляется
-точный `deliveryId` этой записи, включая пробуждение с отдельным `wakeId`:
+Начиная с ID 173 основное приглашение `signal` в `/work` для Codex/YCodex —
+ровно `Call MCP ytask_news`. Вызов локального MCP с аргументами `{}` читает
+новости по привязке потока. Для подтверждённой Claude-сессии используется
+только `cliSignal`: `node D:/b/Mine/GIT_Work/YTasks/scripts/agent.js news`.
+Это текст для агента, YConsole не запускает команду в произвольном shell.
+YTasks проверяет происхождение вызова CLI отдельно. Никакого выбора задачи
+по тексту приглашения, каталогу или отображаемому номеру нет.
+
+До запуска и ввода учитывается `delivered: true` из `/work`; квитанция
+`/internal/yconsole/receipt` относится к каналу `mcp` или `cli` и к конкретному
+`wakeId` либо исходному `deliveryId`. Подтверждение также сохраняется в
+`consumed`, даже если агент прочитал новости первым. Повторное чтение
+`/work` перед вставкой и Enter проверяет действующее назначение. Чтение не
+является claim: задача может остаться queued, но второй сигнал не нужен.
+
+Совместимость: старые шаблоны с точным `deliveryId` и префиксом `YTasks.`
+или `YTasks #N.` при совпадении с `shortId`:
 
 - `YTasks. Use local MCP ytasks_agent_read with deliveryId=<uuid> and follow the instructions.`
 - `YTasks. Run node D:/b/Mine/GIT_Work/YTasks/scripts/agent.js <uuid> read and follow the instructions.`
@@ -460,7 +475,10 @@ app-server. После настройки MCP вызов `config/mcpServer/reloa
 обновляет конфигурацию загруженных потоков этого сервера. Сам по себе
 успех reload не доказывает готовности: проверять `mcpServerStatus/list`
 с `{threadId,serverName}`, `runtimeStatus: "connected"` и инструмент
-`ytasks_agent_read` в `tools`. Для неподтверждённых потоков оставить CLI.
+`ytask_news` в `tools`. У ранее открытого интерактивного TUI YConsole нет
+канала к его встроенному app-server. Не вводить команды перезагрузки
+через PTY и не завершать TUI. При необходимости YTasks может выбрать
+прежний шаблон для ещё не обновлённых запусков до первой отправки.
 Не делать общий reload на каждое задание. Новый независимый app-server
 не обновит прежние процессы.
 
