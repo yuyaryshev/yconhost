@@ -15,10 +15,13 @@ import type { YTasksTechnical } from "./ytasksTechnical.js";
 const hour = 60 * 60 * 1000;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const service = "YTasks";
+const newsSignal = "Call MCP ytask_news";
+const cliNewsSignal = "node D:/b/Mine/GIT_Work/YTasks/scripts/agent.js news";
 type Work = {
   consoleId: string; sessionId: string; taskId: number; shortId?: number | null; deliveryId: string; wakeId?: string;
   signal: string; cliSignal?: string; status: "queued" | "running" | "waiting" | "blocked" | "review";
   autoTrustFolder?: boolean;
+  delivered?: boolean;
   deliveryFailure?: { code: string; at: string } | null;
 };
 type Lease = {
@@ -44,15 +47,20 @@ export function taskSignal(id: string, shortId?: number | null) {
 
 function matchesTaskSignal(item: Work) {
   if (item.shortId != null && (!Number.isSafeInteger(item.shortId) || item.shortId < 1)) return false;
-  return item.signal === taskSignal(item.deliveryId, item.shortId) ||
+  return item.signal === newsSignal || item.signal === taskSignal(item.deliveryId, item.shortId) ||
     item.signal === `${signalPrefix(item.shortId)} Use local MCP ytasks_agent_read with deliveryId=${item.deliveryId} and follow the instructions.`;
 }
 
 function deliveryText(item: Work, row: ConsoleRecord) {
   if (!claudeResume(row.command)) return item.signal;
+  if (item.cliSignal === cliNewsSignal) return cliNewsSignal;
   // Older YTasks snapshots expose only the validated Codex signal.
   const cli = taskSignal(item.deliveryId, item.shortId);
-  if (item.cliSignal === undefined || item.cliSignal === cli) return cli;
+  if (item.cliSignal === cli || item.cliSignal === undefined && item.signal !== newsSignal) return cli;
+}
+
+function receiptChannel(item: Work, row: ConsoleRecord) {
+  return claudeResume(row.command) || item.signal === taskSignal(item.deliveryId, item.shortId) ? "cli" : "mcp";
 }
 
 function snapshot(value: any, now: number) {
@@ -64,6 +72,7 @@ function snapshot(value: any, now: number) {
     if (!item || typeof item.consoleId !== "string" || !item.consoleId || work.has(item.consoleId)
       || typeof item.sessionId !== "string" || !item.sessionId || !Number.isSafeInteger(item.taskId) || item.taskId < 1
       || typeof item.deliveryId !== "string" || !uuid.test(item.deliveryId) || ids.has(item.deliveryId)
+      || item.delivered !== undefined && typeof item.delivered !== "boolean"
       || item.wakeId !== undefined && (!wakeStatuses.has(item.status) || typeof item.wakeId !== "string" ||
         !uuid.test(item.wakeId) || item.wakeId === item.deliveryId || ids.has(item.wakeId))
       || !["queued", "running", "waiting", "blocked", "review"].includes(item.status) || !matchesTaskSignal(item)) {
@@ -160,6 +169,7 @@ export class YTasksWork {
     if (!nativeId || !this.eligible(row, item.sessionId, nativeId)) return;
     if (await this.manager.hasTaskDeliveryRun(row.id, nativeId)) return;
     if (claudeResume(row.command) && !this.claude.absent(nativeId)) return;
+    if (item.signal === newsSignal && !await this.receipt(item, row)) return;
     if (!this.eligible(row, item.sessionId, nativeId) || liveConsole(row) || this.now() - this.lastSnapshot > 10_000) return;
     const started = this.manager.startForTask(row.id);
     if (!started.runId || !liveConsole(started)) { this.consumed.add(key); this.save(); return; }
@@ -181,14 +191,29 @@ export class YTasksWork {
   private async readWork() {
     const response = await ytasksRequest(this.config, "/internal/yconsole/work");
     if (!response.ok) throw Error("YTasks work HTTP " + response.status);
-    return snapshot(await response.json(), this.now());
+    const latest = snapshot(await response.json(), this.now());
+    // An agent can call news before we ever wake or type into its console.
+    for (const item of latest.work.values()) {
+      if (item.delivered) this.confirmDelivery(item);
+    }
+    return latest;
+  }
+
+  private confirmDelivery(item: Work) {
+    const key = signalId(item);
+    if (!key || this.stopped) return;
+    this.verified.add(key);
+    if (!this.consumed.has(key)) {
+      this.consumed.add(key);
+      this.save();
+    }
   }
 
   private async observe(item: Work, row: ConsoleRecord, code: Observation) {
     const key = signalId(item);
     if (!key || this.stopped || this.observations.get(key) === code) return;
     const { taskId, deliveryId, wakeId } = item;
-    const channel = deliveryText(item, row) === taskSignal(deliveryId, item.shortId) ? "cli" : "mcp";
+    const channel = receiptChannel(item, row);
     try {
       const response = await ytasksRequest(this.config, "/internal/yconsole/receipt",
         { taskId, deliveryId, wakeId, channel, operation: "observe", code });
@@ -212,16 +237,16 @@ export class YTasksWork {
   }
 
   private async receipt(item: Work, row: ConsoleRecord, code?: string) {
-    if (this.stopped) return false;
+    if (this.stopped || this.verified.has(signalId(item)!)) return false;
     const { taskId, deliveryId, wakeId } = item;
-    const channel = deliveryText(item, row) === taskSignal(deliveryId, item.shortId) ? "cli" : "mcp";
+    const channel = receiptChannel(item, row);
     const response = await ytasksRequest(this.config, "/internal/yconsole/receipt",
       { taskId, deliveryId, wakeId, channel, operation: code ? "fail" : "check", code });
     if (!response.ok) throw Error("YTasks receipt HTTP " + response.status);
     const result = await response.json();
     if (result?.ok !== true || typeof result.current !== "boolean" || typeof result.confirmed !== "boolean" ||
         (result.confirmed ? result.receipt?.channel !== channel : result.receipt !== null)) throw Error("Invalid YTasks receipt");
-    if (result.confirmed) this.verified.add(signalId(item)!);
+    if (result.confirmed) this.confirmDelivery(item);
     if (code && result.current && !result.confirmed) console.warn("[ytasks] delivery failure", taskId, wakeId ?? deliveryId, row.id, code);
     return result.current && !result.confirmed && !this.stopped;
   }
@@ -299,7 +324,7 @@ export class YTasksWork {
     const stillAssigned = async (requireTrust = false) => {
       const latest = await this.readWork();
       const next = latest.work.get(id);
-      if (latest.at < observedAt || next?.status !== item.status || next.wakeId !== item.wakeId || next.taskId !== item.taskId ||
+      if (latest.at < observedAt || this.verified.has(key) || next?.status !== item.status || next.wakeId !== item.wakeId || next.taskId !== item.taskId ||
           next.sessionId !== item.sessionId || next.deliveryId !== item.deliveryId || deliveryText(next, row) !== signal ||
           requireTrust && next.autoTrustFolder !== true) return false;
       observedAt = latest.at;
@@ -320,6 +345,7 @@ export class YTasksWork {
         if (!item.deliveryFailure && current()) await this.receipt(item, row, "folder_access");
       });
       if (!idle || !current()) return;
+      if ((signal === newsSignal || signal === cliNewsSignal) && !await this.receipt(item, row)) return;
       if (!await stillAssigned() || !current()) return;
       // writeText holds the existing per-console input lock and reads the
       // actual composer again. A refusal before the first write is retryable.

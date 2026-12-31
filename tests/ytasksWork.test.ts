@@ -348,6 +348,86 @@ it("wakes only explicitly provisioned temporary agents in AGENTS_TEMP", async ()
   expect(row.persistent).toBe(false);
 });
 
+const news = "Call MCP ytask_news";
+const cliNews = "node D:/b/Mine/GIT_Work/YTasks/scripts/agent.js news";
+
+it.each([false, true])("sends only the exact news invitation and keeps receipts scoped to each wake (Claude: %s)", async claude => {
+  const f = fixture(claude);
+  f.manager.start(id);
+  if (claude) f.register();
+  const item = f.state.items[0];
+  item.signal = news;
+  item.cliSignal = cliNews;
+  f.state.draft = " ";
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual([]);
+  f.state.draft = "";
+  await f.step();
+  const text = claude ? cliNews : news;
+  expect(f.factory.sessions[0].writes).toEqual(["\x1b[200~" + text + "\x1b[201~", "\r"]);
+  expect(f.state.receipts[0]).toMatchObject({ operation: "check", deliveryId: item.deliveryId, channel: claude ? "cli" : "mcp" });
+  f.restart();
+  await f.step();
+  expect(f.enterCount()).toBe(1);
+  item.status = "running";
+  item.wakeId = randomUUID();
+  await f.step();
+  await f.step();
+  expect(f.enterCount()).toBe(2);
+  expect(f.state.receipts.some(x => x.wakeId === item.wakeId)).toBe(true);
+});
+
+it.each(["snapshot", "receipt"])("does not wake or paste after news was read first (%s), including on restart", async source => {
+  const f = fixture();
+  const item = Object.assign(f.state.items[0], { signal: news, delivered: source === "snapshot" });
+  f.state.confirmed = source === "receipt";
+  await f.step();
+  expect(f.factory.sessions).toHaveLength(0);
+  f.restart();
+  item.delivered = false;
+  f.state.confirmed = false;
+  await f.step();
+  expect(f.factory.sessions).toHaveLength(0);
+  f.manager.start(id);
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual([]);
+  Object.assign(item, { status: "running", wakeId: randomUUID(), delivered: true });
+  await f.step();
+  f.restart();
+  item.delivered = false;
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual([]);
+  item.wakeId = randomUUID();
+  await f.step();
+  expect(f.enterCount()).toBe(1);
+});
+
+it.each([2, 3])("blocks a news receipt arriving during recheck %i before paste or Enter", async phase => {
+  const f = fixture();
+  f.manager.start(id);
+  const item = Object.assign(f.state.items[0], { signal: news, delivered: false });
+  let reads = 0;
+  f.state.duringRead = () => { if (++reads === phase) item.delivered = true; };
+  await f.step();
+  expect(f.factory.sessions[0].writes).toEqual(phase === 2 ? [] : ["\x1b[200~" + news + "\x1b[201~"]);
+  expect(f.state.receipts.some(r => r.operation === "fail")).toBe(false);
+});
+
+it("does not wake for modified news, malformed delivered, or missing and altered Claude CLI", async () => {
+  const f = fixture(true);
+  const item = Object.assign(f.state.items[0], { delivered: "true" as unknown, signal: news, cliSignal: cliNews });
+  await f.step();
+  item.delivered = false;
+  item.signal = news + ".";
+  await f.step();
+  item.signal = news;
+  f.state.items[0].cliSignal = undefined;
+  await f.step();
+  item.cliSignal = cliNews + " ";
+  await f.step();
+  expect(f.factory.sessions).toHaveLength(0);
+});
+
 it.each([false, true])("validates the exact short number and preserves the channel and delivery identity (Claude: %s)", async claude => {
   const f = fixture(claude);
   f.manager.start(id);
