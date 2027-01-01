@@ -1,5 +1,6 @@
 import headless from "@xterm/headless";
 import { claudeComposer } from "./claudeOccupancy.js";
+import { trustPromptPath } from "./freshProject.js";
 import type { TerminalScreen } from "./runtimeProtocol.js";
 
 export interface ConsoleWriteResult {
@@ -33,8 +34,12 @@ export async function codexComposer(screen: TerminalScreen): Promise<ComposerScr
     await new Promise<void>(resolve => terminal.write(screen.output, resolve));
     const buffer = terminal.buffer.active;
     const lines = Array.from({ length: screen.rows }, (_, y) => buffer.getLine(buffer.baseY + y)?.translateToString(true) ?? "");
-    if (lines.find(line => line.trim())?.trim() === "Folder access" && lines.some(line => line.trim() === "› 1. Trust and continue")) {
-      return { ready: false, empty: false, draft: "", history: "", queue: "", folderAccess: true };
+    if (lines.some(line => line.trim() === "› 1. Trust and continue")) {
+      const visible = lines.map(line => line.trim()).filter(Boolean);
+      // A partial titled prompt is diagnostic only; confirmLaunchFolder checks the full screen twice.
+      if (visible[0] === "Folder access" || trustPromptPath(visible)) {
+        return { ready: false, empty: false, draft: "", history: "", queue: "", folderAccess: true };
+      }
     }
     let prompt = -1;
     for (let y = 0; y < lines.length; y++) if (/^\s*\u203a(?: |$)/u.test(lines[y])) prompt = y;

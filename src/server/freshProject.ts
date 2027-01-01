@@ -66,6 +66,18 @@ export async function freshDirectory(value: unknown, cwd: string, project: strin
   } catch { return; }
 }
 
+// YCodex can render the same startup dialog with the path as its first line.
+// Match the entire visible dialog, not just an option in the transcript.
+export function trustPromptPath(lines: string[]) {
+  const start = lines[0] === "Folder access" ? 1 : 0;
+  const cwd = lines[start];
+  if (!cwd || !path.isAbsolute(cwd)) return;
+  const warning = "Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. " +
+    "Folder settings can run code automatically, even without a model request. Continue only if you trust these files. Your trust decision will be saved.";
+  if (lines.slice(start + 1, -3).join(" ") === warning && lines.at(-3) === "› 1. Trust and continue" &&
+      lines.at(-2) === "2. Back to Agent Command Center" && lines.at(-1) === "enter continue · esc back · ctrl+c quit") return cwd;
+}
+
 export async function folderPrompt(screen: TerminalScreen, cwd: string) {
   const terminal = new headless.Terminal({ cols: screen.cols, rows: screen.rows, scrollback: 0, allowProposedApi: true });
   try {
@@ -75,13 +87,8 @@ export async function folderPrompt(screen: TerminalScreen, cwd: string) {
       buffer.getLine(buffer.baseY + y)?.translateToString(true).trim() ?? "").filter(Boolean);
     // YCodex paints the composer while resume is still loading, before Folder access.
     if (lines[0]?.startsWith(">_ OpenAI Codex (") && lines[1] === "loading" && lines[2] === "Resuming session…") return "pending";
-    if (lines[0] !== "Folder access") return lines.some(line => line.startsWith("›")) ? "other" : "pending";
-    if (lines[1] !== cwd) return "other";
-    const warning = "Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. " +
-      "Folder settings can run code automatically, even without a model request. Continue only if you trust these files. Your trust decision will be saved.";
-    return lines.slice(2, -3).join(" ") === warning && lines.at(-3) === "› 1. Trust and continue" &&
-      lines.at(-2) === "2. Back to Agent Command Center" && lines.at(-1) === "enter continue · esc back · ctrl+c quit"
-      ? "trust" : "other";
+    if (trustPromptPath(lines) === cwd) return "trust";
+    return lines[0] === "Folder access" || lines.some(line => line.startsWith("›")) ? "other" : "pending";
   } finally { terminal.dispose(); }
 }
 

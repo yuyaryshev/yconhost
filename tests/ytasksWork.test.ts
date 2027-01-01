@@ -153,6 +153,42 @@ function folderFixture(wake = false) {
   return { ...f, row, session, screen, offer, verify };
 }
 
+it.each([false, true])("confirms exact titleless startup only once without sending news on that screen (wake: %s)", async wake => {
+  const f = folderFixture(wake);
+  f.offer.signal = news;
+  f.screen.cols = 173;
+  f.screen.output = "\x1b[?1049h\x1b[H  \x1b[2m" + f.screen.output
+    .replace("Folder access\r\n", "")
+    .replace("\r\n\r\nTrust", "\x1b[0m\r\n\r\n  Trust")
+    .replace("settings.\r\nFolder", "settings.\x1b[1CFolder")
+    .replace("a model", "a\r\n  model")
+    .replace("› 1. Trust and continue", "\x1b[7;1m› 1. Trust and continue\x1b[0m");
+  await f.step();
+  expect(f.verify).toHaveBeenCalledWith(f.row.pid, sessionId);
+  expect(f.session.writes).toEqual(["\r"]);
+  f.restart();
+  await f.step();
+  expect(f.session.writes).toEqual(["\r"]);
+});
+
+it.each(["path", "warning", "selection", "alternative", "footer", "transcript", "extra"])(
+  "rejects a titleless trust dialog with unexpected %s", async mode => {
+    const f = folderFixture();
+    const output = f.screen.output.replace("Folder access\r\n", "");
+    f.screen.output = {
+      path: output.replace(f.row.cwd, f.row.cwd + "-other"),
+      warning: output.replace("Your trust decision will be saved.", ""),
+      selection: output.replace("› 1.", "1.").replace("2. Back", "› 2. Back"),
+      alternative: output.replace("2. Back", "2. Go"),
+      footer: output.replace("ctrl+c quit", ""),
+      transcript: "Previous turn\r\n" + output,
+      extra: output + "\r\nExtra content"
+    }[mode]!;
+    await f.step();
+    expect(f.verify).not.toHaveBeenCalled();
+    expect(f.session.writes).toEqual([]);
+  });
+
 it.each([false, true])("confirms the exact folder once per run before delivery (wake: %s)", async wake => {
   const f = folderFixture(wake);
   await f.step();
